@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.workbench/
+.env*
+*.sqlite*
+.DS_Store
+playwright-report/
+test-results/

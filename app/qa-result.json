@@ -1,0 +1,11 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "verdict": { "type": "string", "enum": ["passed", "failed", "blocked"] },
+    "summary": { "type": "string" },
+    "checks": { "type": "array", "items": { "type": "string" } },
+    "followUp": { "type": "string" }
+  },
+  "required": ["verdict", "summary", "checks", "followUp"]
+}

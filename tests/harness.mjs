@@ -1,0 +1,105 @@
+import { spawn } from "node:child_process";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
+import net from "node:net";
+import { fileURLToPath } from "node:url";
+export async function harness({ fake = false } = {}) {
+  const base = process.env.WORKBENCH_TEST_DIR || tmpdir();
+  mkdirSync(base, { recursive: true });
+  const data = mkdtempSync(join(base, "relaywright-server-"));
+  const local = join(data, "project");
+  mkdirSync(local);
+  const port = await new Promise((resolve) => {
+    const s = net.createServer();
+    s.listen(0, "127.0.0.1", () => {
+      const p = s.address().port;
+      s.close(() => resolve(p));
+    });
+  });
+  const origin = "http://127.0.0.1:" + port;
+  const env = {
+    ...process.env,
+    PORT: String(port),
+    WORKBENCH_DATA: data,
+    WORKBENCH_PROJECT_ROOT: local,
+    WORKBENCH_NO_QUOTAS: "1",
+    WORKBENCH_CAPTURE_DIR: join(data, "screens"),
+  };
+  if (fake) {
+    const profile = join(data, "profile");
+    writeFileSync(
+      join(data, "machine.json"),
+      JSON.stringify({
+        profiles: { A: profile, B: profile, C: profile },
+        defaultWorkspace: local,
+      }),
+    );
+    const cli = join(data, "fixture-runner.cjs");
+    writeFileSync(
+      cli,
+      "#!" +
+        process.execPath +
+        "\n" +
+        String.raw`const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const args=process.argv.slice(2);let text='';process.stdin.setEncoding('utf8');process.stdin.on('data',c=>text+=c);process.stdin.on('end',()=>{
+ if(args[0]==='exec'){console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'Progress commentary'}}));console.log(JSON.stringify({type:'thread.started',thread_id:crypto.randomUUID()}));console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:JSON.stringify({verdict:'passed',summary:'Fixture verification',checks:['verified'],followUp:''})}}));return;}
+ const id=args[args.indexOf(args.includes('--resume')?'--resume':'--session-id')+1],dir=path.join(process.env.CLAUDE_CONFIG_DIR,'projects','sample');fs.mkdirSync(dir,{recursive:true});for(const [type,value] of [['user',text],['assistant','Fixture response']])fs.appendFileSync(path.join(dir,id+'.jsonl'),JSON.stringify({type,uuid:crypto.randomUUID(),timestamp:new Date().toISOString(),message:{content:value,model:'fixture'}})+'\n');console.log(JSON.stringify({result:'Fixture response'}));});`,
+      { mode: 0o700 },
+    );
+    env.WORKBENCH_CLAUDE = cli;
+    env.WORKBENCH_CODEX = cli;
+  }
+  const server = spawn(
+    process.execPath,
+    [fileURLToPath(new URL("../server.mjs", import.meta.url))],
+    { env, stdio: ["ignore", "ignore", "pipe"] },
+  );
+  let errors = "";
+  server.stderr.on("data", (d) => (errors += d));
+  let token;
+  for (let i = 0; i < 100 && !token; i++) {
+    if (server.exitCode !== null) throw Error(errors);
+    try {
+      const html = await (await fetch(origin)).text();
+      token = html.match(/name="session" content="([a-f0-9]+)"/)?.[1];
+    } catch {}
+    if (!token) await delay(60);
+  }
+  if (!token) {
+    server.kill();
+    throw Error("Test server failed to start: " + errors);
+  }
+  const request = async (path, body, headers = {}) =>
+    fetch(origin + "/api/" + path, {
+      method: body === undefined ? "GET" : "POST",
+      headers: {
+        Origin: origin,
+        "X-Workbench-Session": token,
+        "Content-Type": "application/json",
+        ...headers,
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  const api = async (path, body) => {
+    const r = await request(path, body);
+    const j = await r.json();
+    if (!r.ok) throw Error(j.error);
+    return j;
+  };
+  return {
+    data,
+    local,
+    origin,
+    token,
+    api,
+    request,
+    close: () =>
+      new Promise((resolve) => {
+        if (server.exitCode !== null) return resolve();
+        server.once("exit", resolve);
+        server.kill();
+      }),
+  };
+}

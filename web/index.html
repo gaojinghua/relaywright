@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="session" content="WORKBENCH_CSRF" />
+    <title>Relaywright · 研发工作台</title>
+    <link rel="stylesheet" href="/design.css" />
+    <link rel="stylesheet" href="/work.css" />
+    <script defer src="/locale.js"></script>
+    <script defer src="/icons.js"></script>
+    <script defer src="/app.js"></script>
+    <script defer src="/document.js"></script>
+    <script defer src="/integrations.js"></script>
+    <script defer src="/actions.js"></script>
+  </head>
+  <body>
+    <aside id="rail" aria-label="Workspace / 工作空间"></aside>
+    <div class="workspace">
+      <header class="topbar">
+        <button data-act="menu" class="menu" aria-label="Menu / 导航">☰</button
+        ><span class="crumb">Relaywright</span><span class="slash">/</span
+        ><strong data-localize id="crumb">研发工作台</strong>
+        <div class="top-end">
+          <i class="live-dot"></i> <span data-localize>本机工作空间</span
+          ><select id="language" aria-label="Language / 语言">
+            <option value="en">English</option>
+            <option value="zh">简体中文</option>
+          </select>
+        </div>
+      </header>
+      <main id="view" tabindex="-1" aria-live="off">正在载入工作台…</main>
+    </div>
+    <dialog id="drawer">
+      <div class="drawer-top">
+        <h2 id="dt"></h2>
+        <button class="btn quiet" data-act="close" aria-label="Close / 关闭">
+          ×
+        </button>
+      </div>
+      <div id="dc"></div>
+    </dialog>
+    <div id="notify" role="status" aria-live="polite"></div>
+  </body>
+</html>
