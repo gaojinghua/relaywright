@@ -152,7 +152,9 @@ export function command(
 export async function quotas() {
   const fixed = [
     "-p",
-    "--safe-mode",
+    "--restricted",
+    "--settings",
+    '{"disableAllHooks":true}',
     "--strict-mcp-config",
     "--tools",
     "",
@@ -166,22 +168,34 @@ export async function quotas() {
   return Promise.all(
     accounts.map(async (account) => {
       try {
-        const [raw, identity] = await Promise.all([
-          command(claude, fixed, {
-            env: agentEnv(account),
-            input:
-              JSON.stringify({
-                type: "control_request",
-                request_id: "quota",
-                request: { subtype: "get_usage", skip_behaviors: true },
-              }) + "\n",
-            timeout: 24000,
-          }),
-          command(claude, ["auth", "status", "--json"], {
-            env: agentEnv(account),
-            timeout: 10000,
-          }),
-        ]);
+        const env = agentEnv(account);
+        let identity;
+        try {
+          identity = JSON.parse(
+            await command(claude, ["auth", "status", "--json"], {
+              env,
+              timeout: 10000,
+            }),
+          );
+        } catch (error) {
+          try {
+            identity = JSON.parse(error.message);
+          } catch {
+            throw error;
+          }
+        }
+        if (identity?.loggedIn === false)
+          return { account, at: now(), error: "此配置需要重新登录" };
+        const raw = await command(claude, fixed, {
+          env,
+          input:
+            JSON.stringify({
+              type: "control_request",
+              request_id: "quota",
+              request: { subtype: "get_usage", skip_behaviors: true },
+            }) + "\n",
+          timeout: 24000,
+        });
         const r = raw
           .trim()
           .split("\n")
@@ -202,7 +216,7 @@ export async function quotas() {
           week = window("seven_day");
         return {
           account,
-          email: JSON.parse(identity).email || "",
+          email: identity?.email || "",
           ...(five ? { five } : {}),
           ...(week ? { week } : {}),
           ...(!five || !week ? { error: "服务未提供可核验额度" } : {}),
