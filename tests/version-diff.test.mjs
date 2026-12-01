@@ -87,3 +87,31 @@ test("repeated shared middle survives when its line counts differ", () => {
     middle,
   );
 });
+
+test("a moved unique note cannot hide the longer repeated body it crosses", () => {
+  const lines = (prefix, n) =>
+    Array.from({ length: n }, (_, i) => prefix + i + "\n").join("");
+  const middle = lines("clause ", 500).repeat(2);
+  const before =
+    lines("old prefix ", 2048) + "note\n" + middle + lines("old end ", 2049);
+  const after =
+    lines("new prefix ", 2049) + middle + "note\n" + lines("new end ", 2048);
+  assert.ok(
+    verify(before, after).some(
+      (run) => run.kind === "equal" && run.text.includes(middle),
+    ),
+  );
+});
+test("a shifted repeated block stays shared despite an extra matching line outside it", () => {
+  const lines = (prefix, n) =>
+    Array.from({ length: n }, (_, i) => prefix + i + "\n").join("");
+  const middle = "same clause\n".repeat(1000);
+  const before =
+    lines("a ", 5000) + middle + lines("b ", 249) + "same clause\n";
+  const after = lines("c ", 250) + middle + lines("d ", 5000);
+  assert.ok(
+    verify(before, after).some(
+      (run) => run.kind === "equal" && run.text.includes(middle),
+    ),
+  );
+});
