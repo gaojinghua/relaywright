@@ -49,7 +49,7 @@ export async function capture(db, id, input) {
   const temp = mkdtempSync(join(base, "capture-"));
   const item = randomUUID(),
     file = join(temp, "viewport.png");
-  await command(
+  const chromeError = await command(
     bin,
     [
       "--headless=new",
@@ -64,11 +64,23 @@ export async function capture(db, id, input) {
       url,
     ],
     { timeout: 45000, limit: 1500000 },
+  ).then(
+    () => null,
+    (error) => error,
   );
+  if (!existsSync(file) && chromeError) throw chromeError;
   need(existsSync(file), "Chrome did not produce a screenshot");
   const image = readFileSync(file);
   need(
-    image.length > 100 && image.length <= 12 * 1024 * 1024,
+    image.length >= 45 &&
+      image.length <= 12 * 1024 * 1024 &&
+      image.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex")) &&
+      image.toString("ascii", 12, 16) === "IHDR" &&
+      image.readUInt32BE(16) > 0 &&
+      image.readUInt32BE(20) > 0 &&
+      image
+        .subarray(-12)
+        .equals(Buffer.from("0000000049454e44ae426082", "hex")),
     "Invalid screenshot size",
   );
   mkdirSync(join(db.dir, "evidence"), { recursive: true, mode: 0o700 });
@@ -91,6 +103,7 @@ export async function capture(db, id, input) {
       url: "/evidence/" + item + ".png",
     });
     event(f, "Chrome", "Saved verification screenshot", name);
+    if (chromeError) event(f, "Chrome", "浏览器保存截图后异常退出", name);
   });
   return item;
 }

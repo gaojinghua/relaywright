@@ -335,6 +335,7 @@ const english = new Map(
     等待重试: "Awaiting retry",
     尚未批准: "Awaiting approval",
     操作来源不匹配: "Unexpected request origin",
+    浏览器保存截图后异常退出: "Chrome exited after writing the screenshot",
     此配置需要重新登录: "Sign in to this Claude profile again",
     服务未提供可核验额度: "Verified usage unavailable",
     该工单已结束: "This issue is already closed",

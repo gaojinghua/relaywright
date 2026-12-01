@@ -50,6 +50,18 @@ const args=process.argv.slice(2);let text='';process.stdin.setEncoding('utf8');p
     );
     env.WORKBENCH_CLAUDE = cli;
     env.WORKBENCH_CODEX = cli;
+    const chrome = join(data, "fixture-chrome.cjs");
+    writeFileSync(
+      chrome,
+      "#!" +
+        process.execPath +
+        "\n" +
+        `const fs=require("node:fs");const args=process.argv.slice(2);
+      const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+xY9kAAAAASUVORK5CYII=","base64");
+      fs.writeFileSync(args.find(x=>x.startsWith("--screenshot=")).slice(13),args.at(-1).includes("partial")?png.subarray(0,-8):png);process.exit(1);`,
+      { mode: 0o700 },
+    );
+    env.WORKBENCH_CHROME = chrome;
   }
   const server = spawn(
     process.execPath,

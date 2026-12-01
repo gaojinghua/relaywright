@@ -159,3 +159,25 @@ test("Linear exports retain their source and deduplicate by verified issue URL",
     400,
   );
 });
+
+test("a full screenshot survives a browser exit error while a truncated screenshot is rejected", async () => {
+  const f = await s.api("flows", { type: "bug", title: "Chrome capture" });
+  const path = "flows/" + f.id + "/capture";
+  const params = {
+    url: "http://127.0.0.1:12345/preview",
+    build: "test",
+    name: "Baseline",
+  };
+  const complete = await s.api(path, params);
+  assert.equal(complete.evidence.length, 1);
+  assert.equal(complete.previewURL, params.url);
+  assert.ok(
+    (
+      await s.request(path, {
+        ...params,
+        url: "http://127.0.0.1:12345/partial",
+      })
+    ).status >= 400,
+  );
+  assert.equal((await s.api("flows/" + f.id)).evidence.length, 1);
+});
