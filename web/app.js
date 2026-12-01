@@ -146,9 +146,9 @@ const state = {
 };
 let epoch = 0,
   toastId;
-async function api(path, body, raw = false) {
+async function api(path, body, raw = false, signal) {
   const headers = { "X-Workbench-Session": token };
-  const init = { headers };
+  const init = { headers, signal };
   if (body !== undefined) {
     init.method = "POST";
     if (raw) init.body = body;
@@ -517,18 +517,19 @@ function flow() {
     title(
       (f.issue || "Workspace") + " / " + types[f.type],
       f.title,
-      (f.type === "bug" && f.versions.length
-        ? btn(
-            "bug-fix",
-            bi("Fix → verify", "修复 → 验证"),
-            "Play",
-            "",
-            f.runs.some((r) => r.state === "running") ||
-              f.jobs?.some((j) => j.state === "waiting")
-              ? "disabled"
-              : "",
-          )
-        : "") +
+      (f.url ? ext(f.url, bi("Open in Linear", "打开 Linear 工单")) : "") +
+        (f.type === "bug" && f.versions.length
+          ? btn(
+              "bug-fix",
+              bi("Fix → verify", "修复 → 验证"),
+              "Play",
+              "",
+              f.runs.some((r) => r.state === "running") ||
+                f.jobs?.some((j) => j.state === "waiting")
+                ? "disabled"
+                : "",
+            )
+          : "") +
         btn("stage", L(state.global.stages[f.type][f.stage]), "Milestone") +
         btn("freeze", L("交接 Artifact"), "Send", "primary"),
     ) +

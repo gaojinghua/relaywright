@@ -168,6 +168,38 @@ try {
   );
   await page.locator("#language").selectOption("en");
   await page.getByRole("heading", { name: "Account usage" }).waitFor();
+  await page.setViewportSize({ width: 1280, height: 850 });
+  let authStatus = "waiting";
+  await page.route("**/api/linear/auth", (route) =>
+    route.fulfill({ json: { url: "https://mcp.linear.app/authorize" } }),
+  );
+  await page.route("**/api/linear/status", (route) =>
+    route.fulfill({ json: { status: authStatus } }),
+  );
+  await page.route("**/api/linear/inbox", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: "ENG-21",
+          title: "Test inbox return",
+          status: "Todo",
+          labels: [],
+        },
+      ],
+    }),
+  );
+  await page.goto(s.origin + "/#flows");
+  await page.getByRole("button", { name: "Linear inbox" }).click();
+  await page.getByRole("button", { name: "Connect Linear" }).click();
+  await page.getByRole("link", { name: "Open Linear authorization" }).waitFor();
+  authStatus = "denied";
+  await page.getByText("Authorization was cancelled.").waitFor();
+  authStatus = "waiting";
+  await page.getByRole("button", { name: "Connect Linear" }).click();
+  await page.getByRole("link", { name: "Open Linear authorization" }).waitFor();
+  authStatus = "connected";
+  await page.getByRole("button", { name: /Test inbox return/ }).waitFor();
+  await page.getByRole("button", { name: /Close/ }).click();
   assert.deepEqual(errors, []);
   writeFileSync(
     join(output, "ui-result.json"),
@@ -185,6 +217,7 @@ try {
           "archived screenshot",
           "model policy persistence",
           "mobile navigation",
+          "Linear denial, retry and return to the inbox",
         ],
         errors,
       },

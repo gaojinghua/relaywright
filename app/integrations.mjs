@@ -19,13 +19,19 @@ const parseBlocks = (r) => {
     return text;
   }
 };
-export function linearConnection(db, origin) {
-  let client,
-    transport,
-    authURL,
-    challenge,
-    expires = 0,
-    pending;
+export function linearConnection(
+  db,
+  origin,
+  serverURL = "https://mcp.linear.app/mcp",
+) {
+  let client, transport, pending;
+  let attempt = db.setting("linear-attempt") || {};
+  const record = (value) => {
+    attempt = value;
+    db.set("linear-attempt", value);
+  };
+  const connected = () =>
+    !!(process.env.LINEAR_API_KEY || db.setting("linear-tokens"));
   const callback = origin + "/oauth/linear/callback";
   const provider = {
     redirectUrl: callback,
@@ -37,9 +43,9 @@ export function linearConnection(db, origin) {
       token_endpoint_auth_method: "none",
     },
     state: () => {
-      challenge = randomBytes(32).toString("hex");
-      expires = Date.now() + 600000;
-      return challenge;
+      const state = randomBytes(32).toString("hex");
+      record({ state, expires: Date.now() + 600000, status: "waiting" });
+      return state;
     },
     clientInformation: () => db.setting("linear-client") || undefined,
     saveClientInformation: (x) => db.set("linear-client", x),
@@ -48,21 +54,22 @@ export function linearConnection(db, origin) {
     saveCodeVerifier: (x) => db.set("linear-pkce", x),
     codeVerifier: () => db.setting("linear-pkce"),
     redirectToAuthorization: (url) => {
-      authURL = url.href;
+      record({ ...attempt, url: url.href });
     },
     invalidateCredentials: (scope) => {
       if (scope === "all" || scope === "tokens") db.set("linear-tokens", null);
       if (scope === "all" || scope === "client") db.set("linear-client", null);
     },
   };
+  const newTransport = () =>
+    new StreamableHTTPClientTransport(new URL(serverURL), {
+      authProvider: provider,
+    });
   const connect = async () => {
     if (client) return client;
     if (pending) return pending;
     pending = (async () => {
-      const t = new StreamableHTTPClientTransport(
-        new URL("https://mcp.linear.app/mcp"),
-        { authProvider: provider },
-      );
+      const t = newTransport();
       transport = t;
       const c = new Client({ name: "relaywright", version: "1.0.0" });
       await c.connect(t);
@@ -76,28 +83,51 @@ export function linearConnection(db, origin) {
     }
   };
   return {
-    status: () => !!(process.env.LINEAR_API_KEY || db.setting("linear-tokens")),
+    status: connected,
+    progress: () => ({
+      status: ["finishing", "failed", "denied"].includes(attempt.status)
+        ? attempt.status
+        : connected()
+          ? "connected"
+          : attempt.status === "waiting" && attempt.expires < Date.now()
+            ? "expired"
+            : attempt.status || "idle",
+    }),
     authorize: async () => {
-      if (authURL && Date.now() < expires) return { url: authURL };
-      authURL = null;
+      if (process.env.LINEAR_API_KEY) return { connected: true };
+      if (attempt.url && Date.now() < attempt.expires)
+        return { url: attempt.url };
       try {
         await connect();
         return { connected: true };
       } catch (e) {
-        if (authURL) return { url: authURL };
+        if (attempt.url && Date.now() < attempt.expires)
+          return { url: attempt.url };
         throw e;
       }
     },
-    callback: async (code, state) => {
+    callback: async (code, state, denied) => {
       need(
-        challenge && state === challenge && Date.now() < expires && transport,
+        attempt.state &&
+          state === attempt.state &&
+          Date.now() < attempt.expires,
         "授权状态已过期或不匹配",
         403,
       );
-      challenge = null;
-      authURL = null;
-      await transport.finishAuth(str(code, 2000));
-      await connect();
+      record({ status: "finishing" });
+      if (denied) {
+        record({ status: "denied" });
+        return "denied";
+      }
+      try {
+        await (transport || newTransport()).finishAuth(str(code, 2000));
+        await connect();
+        record({ status: "connected" });
+        return "connected";
+      } catch (e) {
+        record({ status: "failed" });
+        throw e;
+      }
     },
     inbox: async () => {
       if (process.env.LINEAR_API_KEY) {

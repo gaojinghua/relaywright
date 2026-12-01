@@ -44,7 +44,18 @@ export async function harness({ fake = false } = {}) {
         "\n" +
         String.raw`const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const args=process.argv.slice(2);let text='';process.stdin.setEncoding('utf8');process.stdin.on('data',c=>text+=c);process.stdin.on('end',()=>{
- if(args[0]==='exec'){console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'Progress commentary'}}));console.log(JSON.stringify({type:'thread.started',thread_id:crypto.randomUUID()}));console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:JSON.stringify({verdict:'passed',summary:'Fixture verification',checks:['verified'],followUp:''})}}));return;}
+ if(args[0]==='exec'){
+   const packet=JSON.parse(text.slice(text.indexOf('\n\n')+2));
+   const repeated=packet.title==='Repeated corrections';
+   const countFile=path.join(process.cwd(),'fixture-review-count');
+   const count=repeated && fs.existsSync(countFile)?Number(fs.readFileSync(countFile,'utf8')):0;
+   if(repeated) fs.writeFileSync(countFile,String(count+1));
+   const verdict=repeated && count<2?{verdict:'failed',summary:'Cell failed',checks:['Exact input '+count],followUp:'Fix the reported input'}:{verdict:'passed',summary:'Fixture verification',checks:['verified'],followUp:''};
+   const id=args.find(x=>/^[a-f0-9-]{36}$/.test(x))||crypto.randomUUID();
+   console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'Progress commentary'}}));
+   console.log(JSON.stringify({type:'thread.started',thread_id:id}));
+   console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:JSON.stringify(verdict)}}));return;
+ }
  const id=args[args.indexOf(args.includes('--resume')?'--resume':'--session-id')+1],dir=path.join(process.env.CLAUDE_CONFIG_DIR,'projects','sample');fs.mkdirSync(dir,{recursive:true});for(const [type,value] of [['user',text],['assistant','Fixture response']])fs.appendFileSync(path.join(dir,id+'.jsonl'),JSON.stringify({type,uuid:crypto.randomUUID(),timestamp:new Date().toISOString(),message:{content:value,model:'fixture'}})+'\n');console.log(JSON.stringify({result:'Fixture response'}));});`,
       { mode: 0o700 },
     );

@@ -81,6 +81,29 @@ test("bug implementation launches separate Codex verification with the code resu
   assert.ok(done.runs[1].sent.includes("Fixture response"));
   assert.equal(done.runs[1].parentRun, done.runs[0].id);
 });
+test("a resumed coding session receives new failed checks from the same QA session", async () => {
+  const f = await s.api("flows", {
+    title: "Repeated corrections",
+    type: "bug",
+  });
+  const p = "flows/" + f.id;
+  await s.api(p + "/version", { body: "Preserve columns", base: 0 });
+  const h = await s.api(p + "/handoff", {
+    n: 1,
+    target: "B",
+    next: "Fix the table",
+  });
+  await s.api(p + "/run", { handoff: h.handoffs[0].id, kind: "code" });
+  const done = await waitFor(
+    p,
+    (x) => x.runs.length === 6 && x.runs.at(-1).state === "done",
+  );
+  assert.equal(done.runs[1].session, done.runs[3].session);
+  assert.ok(done.runs[2].sent.includes("Exact input 0"));
+  assert.ok(done.runs[4].sent.includes("Exact input 1"));
+  assert.ok(!done.runs[4].sent.includes("Exact input 0"));
+  assert.equal(done.runs[5].qa.verdict, "passed");
+});
 test("discussion and revision reuse a session, preserve anchors and skip identical body", async () => {
   const f = await s.api("flows", {
     title: "Thread persistence",

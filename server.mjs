@@ -255,12 +255,44 @@ const server = http.createServer(async (req, res) => {
     res.setHeader("Referrer-Policy", "no-referrer");
     res.setHeader("X-Frame-Options", "DENY");
     if (path === "/oauth/linear/callback" && method === "GET") {
-      await linear.callback(
-        url.searchParams.get("code"),
-        url.searchParams.get("state"),
+      let status,
+        http = 200;
+      try {
+        status = await linear.callback(
+          url.searchParams.get("code"),
+          url.searchParams.get("state"),
+          url.searchParams.get("error"),
+        );
+      } catch (e) {
+        http = e.status || 502;
+        status = http === 403 ? "expired" : "failed";
+      }
+      const messages = {
+        connected: ["Linear 已连接", "Linear connected"],
+        denied: ["已取消 Linear 授权", "Linear authorization cancelled"],
+        expired: [
+          "授权链接已过期或无效，请返回工作台重试",
+          "This link is invalid or expired. Retry from the workbench.",
+        ],
+        failed: [
+          "Linear 授权未完成，请返回工作台重试",
+          "Linear authorization failed. Retry from the workbench.",
+        ],
+      };
+      const [zh, en] = messages[status];
+      res.writeHead(http, {
+        "Content-Type": "text/html;charset=utf-8",
+        "Cache-Control": "no-store",
+        "Content-Security-Policy":
+          "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+      });
+      res.end(
+        '<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Relaywright · Linear</title><style>body{font:17px system-ui;max-width:36rem;margin:15vh auto;padding:1.5rem;background:#f7f7fa;color:#202234}a{display:inline-block;margin:1rem 1.4rem 0 0;color:#37359a}</style><main><p>Relaywright / Linear</p><h1>' +
+          zh +
+          '</h1><p lang="en">' +
+          en +
+          '</p><a href="relaywright://connections">返回 Mac App · Open Relaywright</a><a href="/#connections">网页版 · Web workbench</a></main></html>',
       );
-      res.writeHead(302, { Location: "/#connections" });
-      res.end();
       return;
     }
     need(
@@ -337,6 +369,10 @@ const server = http.createServer(async (req, res) => {
       });
       return;
     }
+    if (method === "GET" && path === "/api/linear/status") {
+      json(res, linear.progress());
+      return;
+    }
     if (method === "GET" && path === "/api/linear/inbox") {
       json(res, await linear.inbox());
       return;
@@ -365,7 +401,10 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       if (match[2] === "writeback") {
-        json(res, { text: writebackText(f, url.searchParams.get("lang")) });
+        json(res, {
+          text: writebackText(f, url.searchParams.get("lang")),
+          rev: f.rev,
+        });
         return;
       }
       need(!match[2], "未知接口", 404);

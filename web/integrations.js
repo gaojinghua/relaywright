@@ -1,4 +1,183 @@
 const bi = (en, zh) => (lang === "en" ? en : zh);
+const linearConnectButton = (resume = "") =>
+  '<button type="button" class="btn primary" data-act="authorize" data-resume="' +
+  esc(resume) +
+  '">' +
+  bi("Connect Linear", "连接 Linear") +
+  "</button>";
+async function previewLinearWriteback() {
+  const path = endpoint("writeback"),
+    title = L("回写 Linear 工单");
+  drawer(
+    title,
+    '<p role="status">' +
+      bi("Preparing preview…", "正在准备回写预览…") +
+      "</p>",
+  );
+  const [preview, connection] = await Promise.all([
+    api(path + "?lang=" + lang),
+    api("linear/status"),
+  ]);
+  const text = '<pre class="pretext">' + esc(preview.text) + "</pre>";
+  if (connection.status !== "connected") {
+    drawer(
+      title,
+      text +
+        "<p>" +
+        bi(
+          "Connect Linear to send this update.",
+          "连接 Linear 后即可发送这条更新。",
+        ) +
+        "</p>" +
+        linearConnectButton("writeback"),
+    );
+    return;
+  }
+  form(
+    title,
+    text,
+    async () => {
+      await api(path, { rev: preview.rev });
+      toast(bi("Update sent to Linear", "已回写 Linear 工单"));
+    },
+    L("确认发送到 ") + state.f.issue,
+  );
+}
+async function loadLinearInbox() {
+  const title = bi("My Linear inbox", "我的 Linear 收件箱");
+  drawer(
+    title,
+    '<p id="loading-inbox" role="status">' +
+      bi("Loading issues…", "正在读取工单…") +
+      "</p>",
+  );
+  try {
+    const rows = await api(
+      "linear/inbox",
+      undefined,
+      false,
+      AbortSignal.timeout(35000),
+    );
+    if (dlg.open && $("#loading-inbox")) openInbox(rows);
+  } catch (err) {
+    if (dlg.open && $("#loading-inbox"))
+      drawer(
+        title,
+        '<p role="alert">' +
+          esc(err.message) +
+          "</p>" +
+          btn("inbox", bi("Retry", "重试"), "Inbox"),
+      );
+  }
+}
+async function authorizeLinear(resume = "") {
+  const title = L("Linear 授权");
+  drawer(
+    title,
+    '<div id="linear-progress" role="status">' +
+      bi("Contacting Linear…", "正在连接 Linear…") +
+      "</div>",
+  );
+  const target = $("#linear-progress");
+  const current = () => dlg.open && target.isConnected;
+  const done = async () => {
+    dlg.close();
+    await loadPage();
+    toast(L("Linear 已连接"));
+    if (resume === "inbox") await loadLinearInbox();
+    else if (resume === "writeback" && state.f) await previewLinearWriteback();
+  };
+  const failure = (msg) => {
+    if (current())
+      drawer(
+        title,
+        '<p role="alert">' + esc(msg) + "</p>" + linearConnectButton(resume),
+      );
+  };
+  try {
+    const x = await api("linear/auth", {}, false, AbortSignal.timeout(35000));
+    if (!current()) return;
+    if (x.connected) {
+      await done();
+      return;
+    }
+    target.innerHTML =
+      "<p>" +
+      bi(
+        "Approve access in Chrome. This window will update automatically.",
+        "请在 Chrome 确认授权，此窗口会自动显示结果。",
+      ) +
+      "</p>" +
+      ext(x.url, bi("Open Linear authorization", "打开 Linear 授权页"));
+    const native = window.webkit?.messageHandlers?.linearBrowser;
+    if (native)
+      try {
+        await native.postMessage(x.url);
+      } catch {
+        target.querySelector("p").textContent = bi(
+          "Use the link below to open Linear.",
+          "请点击下方链接打开 Linear。",
+        );
+      }
+    let timer,
+      busy = false;
+    const cleanup = () => {
+      clearTimeout(timer);
+      window.removeEventListener("focus", check);
+      dlg.removeEventListener("close", cleanup);
+    };
+    async function check() {
+      if (!current()) {
+        cleanup();
+        return;
+      }
+      if (busy) return;
+      busy = true;
+      clearTimeout(timer);
+      try {
+        const result = await api(
+          "linear/status",
+          undefined,
+          false,
+          AbortSignal.timeout(8000),
+        );
+        if (!current()) {
+          cleanup();
+          return;
+        }
+        if (result.status === "connected") {
+          cleanup();
+          await done();
+          return;
+        }
+        if (["denied", "expired", "failed", "idle"].includes(result.status)) {
+          cleanup();
+          failure(
+            result.status === "denied"
+              ? bi("Authorization was cancelled.", "已取消授权。")
+              : bi(
+                  "Authorization did not complete. Connect again to retry.",
+                  "授权未完成，可以重新连接。",
+                ),
+          );
+          return;
+        }
+      } catch (err) {
+        cleanup();
+        failure(err.message);
+        return;
+      } finally {
+        busy = false;
+      }
+      timer = setTimeout(check, 1500);
+    }
+    dlg.addEventListener("close", cleanup);
+    window.addEventListener("focus", check);
+    await check();
+  } catch (err) {
+    failure(err.message);
+  }
+}
 function connectionButtons() {
   return (
     '<div class="provider-toolbar">' +
@@ -230,12 +409,12 @@ document.addEventListener("click", async (e) => {
         importIssueForm();
         break;
       case "inbox":
-        if (state.global.linear) openInbox(await api("linear/inbox"));
+        if (state.global.linear) await loadLinearInbox();
         else
           drawer(
             bi("My Linear inbox", "我的 Linear 收件箱"),
             '<div class="stack">' +
-              btn("authorize", bi("Connect Linear", "连接 Linear"), "Link") +
+              linearConnectButton("inbox") +
               btn(
                 "import-issue",
                 bi("Import issue JSON", "导入工单 JSON"),

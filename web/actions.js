@@ -367,25 +367,7 @@ document.addEventListener("click", async (ev) => {
         );
         break;
       case "authorize": {
-        el.disabled = true;
-        try {
-          const x = await api("linear/auth", {});
-          if (x.url) {
-            drawer(
-              L("Linear 授权"),
-              L(
-                '<div class="stack"><p>用浏览器确认工作区访问权限，授权完成后返回工作台。</p>',
-              ) +
-                ext(x.url, L("继续 Linear 授权")) +
-                "</div>",
-            );
-          } else {
-            await loadPage();
-            toast(L("Linear 已连接"));
-          }
-        } finally {
-          el.disabled = false;
-        }
+        await authorizeLinear(el.dataset.resume);
         break;
       }
       case "upload":
@@ -511,13 +493,7 @@ document.addEventListener("click", async (ev) => {
         );
         break;
       case "writeback": {
-        const r = await api(endpoint("writeback") + "?lang=" + lang);
-        form(
-          L("回写 Linear 工单"),
-          '<pre class="pretext">' + esc(r.text) + "</pre>",
-          async () => api(endpoint("writeback"), { rev: f.rev }),
-          L("确认发送到 ") + f.issue,
-        );
+        await previewLinearWriteback();
         break;
       }
       case "cancel-job":

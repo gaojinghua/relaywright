@@ -426,12 +426,15 @@ export function startRun(db, id, input, root) {
     transfer.artifact = { ...ref, reference: "本会话上次已收到相同全文" };
   }
   if (previous && transfer.previousResults) {
-    const seen = new Set([
-      previous.session,
-      ...(priorPacket?.packet?.previousResults || []).map((x) => x.session),
-    ]);
+    const seen = priorPacket?.packet?.previousResults || [];
     transfer.previousResults = transfer.previousResults.filter(
-      (r) => !seen.has(r.session),
+      (r) =>
+        r.session !== previous.session &&
+        !seen.some((old) =>
+          old.run && r.run
+            ? old.run === r.run
+            : old.session === r.session && old.result === r.result,
+        ),
     );
     if (!transfer.previousResults.length) delete transfer.previousResults;
   }

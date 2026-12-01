@@ -226,10 +226,18 @@ export function handoff(f, n, target, next, checkpoint = null) {
     .filter((r) => r.state === "done")
     .slice(-2)
     .map((r) => ({
+      run: r.id,
       session: r.session,
       agent: r.agent,
       account: r.account,
-      result: (r.output || "").slice(-2400),
+      result:
+        r.qa?.verdict === "failed"
+          ? JSON.stringify({
+              summary: r.qa.summary,
+              checks: r.qa.checks,
+              followUp: r.qa.followUp,
+            })
+          : (r.output || "").slice(-2400),
     }));
   if (prior.length) packet.previousResults = prior;
   const h = {

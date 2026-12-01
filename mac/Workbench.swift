@@ -32,13 +32,25 @@ final class Workbench: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
     _ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
     replyHandler: @escaping (Any?, String?) -> Void
   ) {
-    guard message.name == "directory", message.frameInfo.isMainFrame,
+    guard message.frameInfo.isMainFrame,
       message.frameInfo.securityOrigin.host == "127.0.0.1",
       message.frameInfo.securityOrigin.port == port
     else {
       replyHandler(nil, "Invalid origin")
       return
     }
+    if message.name == "linearBrowser" {
+      guard let address = message.body as? String, let url = URL(string: address),
+        url.scheme == "https", ["mcp.linear.app", "linear.app"].contains(url.host ?? ""),
+        url.user == nil, url.password == nil,
+        let chrome = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome")
+      else { replyHandler(nil, "Unable to open Linear in Chrome"); return }
+      NSWorkspace.shared.open([url], withApplicationAt: chrome, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+        replyHandler(error == nil ? true : nil, error?.localizedDescription)
+      }
+      return
+    }
+    guard message.name == "directory" else { replyHandler(nil, "Unknown action"); return }
     let panel = NSOpenPanel()
     panel.canChooseDirectories = true
     panel.canChooseFiles = false
@@ -90,6 +102,8 @@ final class Workbench: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
     configuration.userContentController.add(self, name: "locale")
     configuration.userContentController.addScriptMessageHandler(
       self, contentWorld: .page, name: "directory")
+    configuration.userContentController.addScriptMessageHandler(
+      self, contentWorld: .page, name: "linearBrowser")
     web = WKWebView(frame: .zero, configuration: configuration)
     web.navigationDelegate = self
     web.uiDelegate = self
@@ -152,6 +166,12 @@ final class Workbench: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
   {
     window.makeKeyAndOrderFront(nil)
     return true
+  }
+  func application(_ application: NSApplication, open urls: [URL]) {
+    guard urls.contains(where: { $0.absoluteString == "relaywright://connections" }) else { return }
+    window?.makeKeyAndOrderFront(nil)
+    application.activate(ignoringOtherApps: true)
+    web?.evaluateJavaScript("window.dispatchEvent(new Event('focus'))")
   }
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     sender.orderOut(nil)
