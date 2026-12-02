@@ -49,6 +49,7 @@ import {
   bindEvidence,
   simulatorImport,
   accepted,
+  reopenIfUnaccepted,
 } from "./app/acceptance.mjs";
 const here = dirname(fileURLToPath(import.meta.url)),
   data = machine.data;
@@ -69,6 +70,11 @@ for (const flow of db.list())
         }
     });
 recoverDelivery(db);
+// Records closed before the acceptance rules existed, or whose evidence was
+// replaced since, go back to Release instead of staying silently resolved.
+for (const flow of db.list())
+  if (flow.stage === stages[flow.type].length - 1 && !accepted(flow))
+    db.change(flow.id, (f) => reopenIfUnaccepted(f));
 let fetching = null;
 async function refresh() {
   if (!fetching)
@@ -801,6 +807,8 @@ const server = http.createServer(async (req, res) => {
         f.workspace = workspace(str(b.path, 800), projectRoot);
         event(f, "Local user", "关联执行目录", f.workspace);
       } else throw Object.assign(new Error("未知操作"), { status: 404 });
+      // Rebinding, reclassifying or a changed review can invalidate closure.
+      reopenIfUnaccepted(f);
     });
     json(res, changed);
   } catch (e) {

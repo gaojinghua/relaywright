@@ -45,7 +45,7 @@ fs.appendFileSync(path.join(__dirname,"gh-log.jsonl"),JSON.stringify(a)+"\n");
 const out=(x)=>process.stdout.write(JSON.stringify(x)),save=()=>fs.writeFileSync(file,JSON.stringify(s));
 const url="https://github.com/"+s.repo+"/pull/"+s.number;
 if(a.includes("--admin")){process.stderr.write("admin override refused");process.exit(1);}
-if(a[0]==="pr"&&a[1]==="view")out({number:s.number,url,title:"Fixture PR",state:s.state,author:{login:s.author||"another-user"},isDraft:s.draft,headRefOid:s.head,baseRefName:"main",mergeCommit:s.merge?{oid:s.merge}:null,mergedAt:s.merge?"2026-01-01T00:00:00Z":null,statusCheckRollup:s.checks});
+if(a[0]==="pr"&&a[1]==="view")out({number:Number(a[2]),url:"https://github.com/"+s.repo+"/pull/"+a[2],title:"Fixture PR",state:s.state,author:{login:s.author||"another-user"},isDraft:s.draft,headRefOid:s.head,baseRefName:"main",mergeCommit:s.merge?{oid:s.merge}:null,mergedAt:s.merge?"2026-01-01T00:00:00Z":null,statusCheckRollup:s.checks});
 else if(a[0]==="api"&&a[1]==="user")process.stdout.write(s.login+"\n");
 else if(a[0]==="api"&&a[1]==="--method"){const c=a.find(x=>x.startsWith("commit_id=")).slice(10);const r={id:s.reviews.length+1,user:{login:s.login},state:a.includes("event=COMMENT")?"COMMENTED":"APPROVED",body:(a.find(v=>v.startsWith("body="))||"").slice(5),commit_id:c,html_url:url+"#review"};s.reviews.push(r);save();out(r);}
 else if(a[0]==="api")out(s.reviews);
@@ -58,12 +58,13 @@ let input="";process.stdin.setEncoding("utf8");process.stdin.on("data",c=>input+
  fs.appendFileSync(path.join(__dirname,"provider-log.jsonl"),JSON.stringify({argv:process.argv.slice(2),input:JSON.parse(input)})+"\n");
  const action=process.argv[2];
  if(action==="sync"){s.phase="synced";fs.writeFileSync(file,JSON.stringify(s));}
- if(action==="verify"){process.stdout.write(JSON.stringify({...s,phase:"verified",summary:"Health checks passed",checks:["GET /health 200 · "+s.target.apps[0]]}));return;}
+ if(action==="verify"){process.stdout.write(JSON.stringify({...s,phase:"verified",summary:"Health checks passed",checks:["GET /health 200 · "+s.target.apps[0]],...s.verifyAs}));return;}
  process.stdout.write(JSON.stringify(s));
 });`;
 
-// A grayscale PNG large enough to look like a full simulator screen.
-function png(width, height, shade) {
+// A grayscale PNG large enough to look like a full simulator screen. Unless
+// `solid`, rows carry a gradient so the image is not a synthetic flat fill.
+function png(width, height, shade, solid = false) {
   const chunk = (type, data) => {
     const body = Buffer.concat([Buffer.from(type, "ascii"), data]),
       len = Buffer.alloc(4),
@@ -76,12 +77,17 @@ function png(width, height, shade) {
   header.writeUInt32BE(width, 0);
   header.writeUInt32BE(height, 4);
   header[8] = 8;
-  const row = Buffer.alloc(width + 1, shade);
-  row[0] = 0;
+  const rows = Array.from({ length: height }, (_, y) => {
+    const row = Buffer.alloc(width + 1, shade);
+    row[0] = 0;
+    if (!solid)
+      for (let x = 0; x < width; x++) row[x + 1] = (x * 7 + y * 13 + shade) & 255;
+    return row;
+  });
   return Buffer.concat([
     Buffer.from("89504e470d0a1a0a", "hex"),
     chunk("IHDR", header),
-    chunk("IDAT", deflateSync(Buffer.concat(Array(height).fill(row)))),
+    chunk("IDAT", deflateSync(Buffer.concat(rows))),
     chunk("IEND", Buffer.alloc(0)),
   ]);
 }
@@ -275,6 +281,17 @@ test("review, merge, sync and verify run only on explicit operator actions", asy
   assert.equal(posts().length, 1);
   assert.ok(posts()[0].includes("commit_id=" + head));
 
+  // The review belongs to PR #7; another PR at the same head starts unreviewed.
+  const link = (n) =>
+    s.api(p + "/release", { kind: "pr", source: "https://github.com/" + repo + "/pull/" + n });
+  await link(8);
+  d = await s.api(p + "/delivery");
+  assert.equal(step(d, "review").state, "ready");
+  assert.equal(step(d, "merge").code, "needs-review");
+  assert.equal((await start(p, { action: "merge", head, method: "squash" })).status, 409);
+  await link(7);
+  assert.equal(step(await s.api(p + "/delivery"), "merge").state, "ready");
+
   // A head that moved after review cannot be merged with the old SHA.
   gh({ head: movedHead });
   r = await start(p, { action: "merge", head, method: "squash" });
@@ -310,6 +327,26 @@ test("review, merge, sync and verify run only on explicit operator actions", asy
   });
   assert.match((await settled(p, r.id)).error, /发布目标已变化/);
   assert.ok(!lines("provider-log.jsonl").some((x) => x.argv[0] === "sync"));
+
+  // A newer commit stays ineligible even when an approved Artifact names it.
+  const newer = {
+    ...target,
+    sourceSha: "9".repeat(40),
+    digest: "sha256:" + "8".repeat(64),
+  };
+  const scope = { repository: repo, pr: 7, merge: mergeSha, target: newer };
+  await s.api(p + "/version", {
+    body: "```relaywright-release\n" + JSON.stringify(scope) + "\n```",
+    base: 0,
+  });
+  await s.api(p + "/approve", { n: 1 });
+  provider({ phase: "ready", summary: "Newer build", target: newer });
+  assert.equal(step(await s.api(p + "/delivery"), "build").code, "other-commit");
+  r = await start(p, { action: "sync", expected: newer });
+  assert.match((await settled(p, r.id)).error, /不是此 PR 的合并提交/);
+  assert.ok(!lines("provider-log.jsonl").some((x) => x.argv[0] === "sync"));
+  provider({ phase: "ready", summary: "Image built", target });
+
   assert.equal(
     (await start(p, { action: "sync", expected: target, executable: "/bin/sh" }))
       .status,
@@ -341,6 +378,42 @@ test("review, merge, sync and verify run only on explicit operator actions", asy
   d = await s.api(p + "/delivery");
   assert.equal(step(d, "verify").state, "done");
   assert.equal(step(d, "acceptance").code, "missing-reply");
+});
+
+test("online verification needs a stated outcome and named checks", async () => {
+  gh({ state: "MERGED", draft: false, head, merge: mergeSha });
+  const synced = { phase: "synced", summary: "Running", target };
+  provider(synced);
+  // Backend-only, so a successful verification would close the flow.
+  const f = await s.api("flows", {
+    title: "Rate limit header",
+    type: "bug",
+    surface: "backend",
+  });
+  const p = "flows/" + f.id;
+  await s.api(p + "/release", {
+    kind: "pr",
+    source: "https://github.com/" + repo + "/pull/7",
+  });
+  assert.equal(step(await s.api(p + "/delivery"), "verify").state, "ready");
+  for (const verifyAs of [
+    { summary: "", checks: ["GET /health 200"] },
+    { summary: "Passed", checks: ["   "] },
+    { summary: "Passed", checks: ["GET /health 200", "ok"] },
+    { summary: "Passed", checks: [] },
+  ]) {
+    provider({ ...synced, verifyAs });
+    const r = await start(p, { action: "verify", expected: target });
+    assert.equal((await settled(p, r.id)).state, "failed");
+    assert.equal((await s.api(p)).stage, 0);
+  }
+  // A blank "verified" status from the provider is not shown as done either.
+  provider({ ...synced, phase: "verified", summary: " ", checks: [" "] });
+  assert.notEqual(step(await s.api(p + "/delivery"), "verify").state, "done");
+  provider(synced);
+  const r = await start(p, { action: "verify", expected: target });
+  assert.equal((await settled(p, r.id)).state, "succeeded");
+  assert.equal((await s.api(p)).stage, 5);
 });
 
 test("an author records a comment review at the exact head", async () => {
@@ -400,6 +473,9 @@ test("mobile acceptance needs distinct before and after simulator PNGs of the sa
     (await upload(p, png(64, 64, 10), { ...sim, name: "Tiny" })).status,
     400,
   );
+  const flat = await upload(p, png(390, 844, 10, true), { ...sim, name: "Flat" });
+  assert.equal(flat.status, 400);
+  assert.match((await flat.json()).error, /纯色合成图/);
   const shot = async (shade, extra) => {
     const r = await upload(p, png(390, 844, shade), { ...sim, ...extra });
     assert.equal(r.status, 200);
@@ -453,13 +529,53 @@ test("mobile acceptance needs distinct before and after simulator PNGs of the sa
   assert.equal(step(d, "acceptance").state, "done");
   assert.equal((await s.request(p + "/stage", { n: 5 })).status, 200);
 
-  // A different reply invalidates both screenshots.
-  await s.api(p + "/reply", {
-    replyId: "reply-0002",
-    text: text + "\n",
-    incident: "https://tracker.example.test/incidents/1",
+  // Rebinding needs a fresh review; the closed flow goes back to Release.
+  await delay(5);
+  assert.equal((await bind("after", fixed)).status, 200);
+  let flow = await s.api(p);
+  assert.equal(flow.stage, 4);
+  assert.equal(flow.events.at(-1).title, "移动端显示验收失效");
+  assert.equal((await s.api(p + "/delivery")).acceptance.code, "after-review");
+  await s.api(p + "/evidence-note", {
+    id: fixed.id,
+    verdict: "passed",
+    note: "Rechecked after rebinding",
   });
-  assert.equal((await s.api(p + "/delivery")).acceptance.code, "missing-before");
+  assert.equal((await s.request(p + "/stage", { n: 5 })).status, 200);
+
+  // A failed re-review reopens the flow as well.
+  await s.api(p + "/evidence-note", { id: fixed.id, verdict: "failed", note: "Clipped" });
+  assert.equal((await s.api(p)).stage, 4);
+  await s.api(p + "/evidence-note", { id: fixed.id, verdict: "passed", note: "Wraps" });
+  assert.equal((await s.request(p + "/stage", { n: 5 })).status, 200);
+
+  // Any change to the reply's identity (message ID, incident or text) unbinds
+  // both screenshots and reopens the flow, even with byte-identical text.
+  const first = "https://tracker.example.test/incidents/1",
+    second = "https://tracker.example.test/incidents/2";
+  const identities = [
+    { replyId: "reply-0002", text, incident: first },
+    { replyId: "reply-0002", text, incident: second },
+    { replyId: "reply-0002", text: text + "\n", incident: second },
+  ];
+  for (const identity of identities) {
+    await s.api(p + "/reply", identity);
+    flow = await s.api(p);
+    assert.equal(flow.stage, 4);
+    assert.equal(flow.acceptance.before, null);
+    assert.equal(flow.acceptance.after, null);
+    assert.equal((await s.api(p + "/delivery")).acceptance.code, "missing-before");
+    assert.equal((await bind("before", before)).status, 200);
+    assert.equal((await bind("after", fixed)).status, 200);
+    await s.api(p + "/evidence-note", { id: fixed.id, verdict: "passed", note: "Wraps" });
+    assert.equal((await s.request(p + "/stage", { n: 5 })).status, 200);
+  }
+  // Re-submitting the same identity keeps the pair and the closed stage.
+  await s.api(p + "/reply", identities.at(-1));
+  flow = await s.api(p);
+  assert.equal(flow.stage, 5);
+  assert.equal(flow.acceptance.after.replyId, "reply-0002");
+  assert.equal(flow.acceptance.after.incident, second);
 });
 
 test("backend-only fixes close without simulator evidence and scope is remembered", async () => {

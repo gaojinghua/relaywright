@@ -31,6 +31,28 @@ export function linkedPR(f) {
     : null;
 }
 
+// A separately linked, merged release PR can carry an explicitly approved batch.
+// Keep the business PR for its review and merge history. Production operations
+// always use the actual release PR and require its exact merge SHA.
+export function releasePR(f, origin) {
+  const v = f.versions?.at(-1);
+  const candidate = f.releases?.findLast(r => r.kind === "Release candidate PR");
+  if (!origin || !candidate || !v || v.n !== f.approved || v.format !== "markdown") return origin;
+  const sections = [...v.body.matchAll(/^`{3}relaywright-release\r?\n([\s\S]*?)\r?\n`{3}[ \t]*$/gm)];
+  if (sections.length !== 1) return origin;
+  try {
+    const scope = JSON.parse(sections[0][1]);
+    const ref = linkedPR({ releases: [{ kind: "GitHub PR", source: candidate.source }] });
+    const target = readTarget(scope.target);
+    if (!ref || ref.repository !== origin.repository || ref.number === origin.number ||
+        scope.pr !== origin.number || scope.repository !== origin.repository || !fullSha.test(scope.merge) ||
+        target.sourceSha !== candidate.revision || !v.body.includes(ref.url)) return origin;
+    return { ...ref, original: origin, merge: scope.merge, target };
+  } catch { return origin; }
+}
+const deliveryReceipts = (f, origin) => (f.delivery?.receipts || []).filter(r =>
+  forPR(["sync", "verify"].includes(r.action) ? releasePR(f, origin) : origin)(r));
+
 // Providers come only from an owner-controlled file beside the workbench data.
 // Nothing reachable over HTTP writes this file or names an executable.
 const within = (root, p) => {
@@ -164,6 +186,15 @@ export function readReport(j) {
     checks: (j.checks || []).slice(0, 60).map((c) => c.slice(0, 400)),
   };
 }
+// Verification counts only with a stated outcome and named checks; blank or
+// placeholder strings are not evidence.
+const visible = (s) => String(s || "").replace(/\s+/g, " ").trim();
+export const substantive = (r) =>
+  !!r &&
+  visible(r.summary).length > 0 &&
+  Array.isArray(r.checks) &&
+  r.checks.length > 0 &&
+  r.checks.every((c) => visible(c).length >= 3);
 export async function callProvider(provider, action, input, timeout = 60000) {
   need(["status", "sync", "verify"].includes(action), "未知的发布动作");
   let out;
@@ -347,6 +378,13 @@ async function merge(link, head, method) {
 // Only the PR's own merge commit may be released; a newer commit could carry
 // changes nobody reviewed in this flow.
 async function mergedSource(link, target) {
+  if (link.original) {
+    need(sameTarget(link.target, target), "候选与已批准的发布范围不一致", 409);
+    const original = await readPR(link.original);
+    need(original.merge === link.merge && original.base, "业务 PR 合并提交已变化", 409);
+    const comparison = JSON.parse(await gh(["api", "repos/" + link.repository + "/compare/" + original.merge + "..." + target.sourceSha, "--jq", "{status,base:.merge_base_commit.sha}"]));
+    need(comparison.status === "ahead" && comparison.base === original.merge, "发布 PR 未包含业务 PR", 409);
+  }
   const pr = await readPR(link);
   need(
     pr.state === "MERGED" && fullSha.test(pr.merge || ""),
@@ -424,14 +462,12 @@ async function verify(f, link, provider, expected) {
     providerInput(f, link, pr.merge, expected),
     10 * 60000,
   );
-  // Success needs the provider's own verified phase, the same target and at
-  // least one reported check.
-  if (
-    out.phase !== "verified" ||
-    !sameTarget(out.target, expected) ||
-    !out.checks.length
-  )
+  // Success needs the provider's own verified phase, the same target and a
+  // non-blank summary with named checks.
+  if (out.phase !== "verified" || !sameTarget(out.target, expected))
     throw fail("线上验证未通过：" + out.summary, 502, { report: report(out) });
+  if (!substantive(out))
+    throw fail("发布适配器未提供实质验证证据", 502, { report: report(out) });
   return report(out);
 }
 
@@ -454,7 +490,9 @@ export function startDelivery(db, id, b) {
     ["review", "merge", "sync", "verify"].includes(b.action),
     "未知的交付操作",
   );
-  const link = linkedPR(db.get(id));
+  const flow = db.get(id);
+  const original = linkedPR(flow);
+  const link = ["sync", "verify"].includes(b.action) ? releasePR(flow, original) : original;
   need(link, "请先关联此流程的 GitHub PR", 409);
   const receipt = {
     id: randomUUID(),
@@ -606,9 +644,9 @@ export function recoverDelivery(db) {
 
 export function deliveryStages(
   f,
-  { link, pr, prError, provider: p, providerError, configured },
+  { link, pr, prError, provider: p, providerError, configured, releaseMerge },
 ) {
-  const list = (f.delivery?.receipts || []).filter(forPR(link)),
+  const list = deliveryReceipts(f, link),
     last = (action) => list.findLast((r) => r.action === action);
   const acc = acceptanceState(f),
     a = f.acceptance;
@@ -692,7 +730,7 @@ export function deliveryStages(
             : { state: "pending", code: "needs-review" };
   out.push({ key: "merge", ...m });
   const merged = pr?.state === "MERGED" && !!pr.merge;
-  const onCommit = !p?.target || p.target.sourceSha === pr?.merge;
+  const onCommit = !p?.target || p.target.sourceSha === (releaseMerge || pr?.merge);
   const b = !merged
     ? { state: "pending", code: "waiting-merge" }
     : !configured
@@ -745,14 +783,16 @@ export function deliveryStages(
       ? { state: "pending", code: "waiting" }
       : verifying?.state === "running"
         ? { state: "active", code: "running" }
-        : forTarget(verifying) && verifying.state === "succeeded"
+        : forTarget(verifying) &&
+            verifying.state === "succeeded" &&
+            substantive(verifying.result)
           ? {
               state: "done",
               code: "verified",
               checks: verifying.result.checks,
               source: verifying.result.buildURL,
             }
-          : p.phase === "verified" && p.checks.length
+          : p.phase === "verified" && substantive(p)
             ? { state: "done", code: "provider-verified", checks: p.checks }
             : forTarget(verifying) && verifying.state === "failed"
               ? {
@@ -798,11 +838,14 @@ export async function deliveryStatus(f) {
     }
     if (provider && view.pr?.state === "MERGED" && view.pr.merge)
       try {
-        view.provider = await callProvider(
-          provider,
-          "status",
-          providerInput(f, link, view.pr.merge),
-        );
+        const deployment = releasePR(f, link);
+        const selected = deployment.original ? await mergedSource(deployment, deployment.target) : view.pr;
+        view.releaseMerge = selected.merge;
+        view.releasePR = deployment.original ? deployment.url : null;
+        view.provider = await callProvider(provider, "status", providerInput(f, deployment, selected.merge));
+        if (deployment.original && !sameTarget(view.provider.target, deployment.target)) {
+          view.provider = { ...view.provider, phase: "blocked", target: null, summary: "候选已变化，需重新确认发布范围" };
+        }
       } catch (e) {
         view.providerError = clean(e);
       }
@@ -825,10 +868,15 @@ export async function deliveryStatus(f) {
   };
 }
 export function deliveryLines(f, en) {
-  const list = (f.delivery?.receipts || []).filter(forPR(linkedPR(f))),
+  const list = deliveryReceipts(f, linkedPR(f)),
     lines = [];
   const done = (action) =>
-    list.findLast((r) => r.action === action && r.state === "succeeded");
+    list.findLast(
+      (r) =>
+        r.action === action &&
+        r.state === "succeeded" &&
+        (action !== "verify" || substantive(r.result)),
+    );
   const review = done("review"),
     merged = done("merge"),
     synced = done("sync"),

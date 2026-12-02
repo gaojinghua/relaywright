@@ -435,6 +435,8 @@ const english = new Map(
     "请只保留一个已启动的 iOS Simulator": "Keep exactly one iOS Simulator booted",
     无法识别模拟器: "Unrecognized simulator",
     移动端显示验收失效: "Mobile visual acceptance no longer holds",
+    发布适配器未提供实质验证证据:
+      "The delivery provider returned no substantive verification evidence",
     "截图像是纯色合成图，不像模拟器截屏":
       "The image looks like a synthetic solid fill, not a simulator screen",
   }),

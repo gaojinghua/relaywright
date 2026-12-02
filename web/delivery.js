@@ -286,6 +286,7 @@ function stepDetail(s, d) {
       );
   }
   if (s.key === "build") {
+    if (d.releasePR) out.push(ext(d.releasePR, bi("Approved release PR", "已批准的发布 PR")));
     if (d.configured) out.push(small(bi("Provider ", "适配器 ") + d.configured));
     if (s.summary) out.push(small(s.summary));
     if (s.source) out.push(ext(s.source, bi("Build", "构建")));
@@ -367,7 +368,8 @@ function stepActions(s, d, f) {
         a.after ? "small" : "primary",
         'data-role="after"',
       ) +
-      (after && after.review?.verdict !== "passed"
+      (after &&
+      (after.review?.verdict !== "passed" || !(after.review.at >= a.after.at))
         ? btn("evidence-note", bi("Review after PNG", "核对修复后截图"), "Check", "", 'data-id="' + esc(after.id) + '"')
         : "")
     );
@@ -599,7 +601,15 @@ document.addEventListener("click", async (ev) => {
             field(
               bi("Original incident link", "原始事故链接"),
               inp("incident", d?.acceptance?.reply?.incident || state.f.url || "", !state.f.url),
-            ),
+            ) +
+            (d?.acceptance?.before
+              ? small(
+                  bi(
+                    "Changing the reply ID, text or incident unbinds both screenshots and reopens a closed flow.",
+                    "更改回复 ID、全文或事故链接会解除前后截图绑定，并重新打开已关闭的流程。",
+                  ),
+                )
+              : ""),
           (data) => api(endpoint("reply"), Object.fromEntries(data)),
           bi("Bind reply", "绑定回复"),
         );

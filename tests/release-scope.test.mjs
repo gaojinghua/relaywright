@@ -10,7 +10,7 @@ mkdirSync(base, { recursive: true });
 const scratch = mkdtempSync(join(base, "relaywright-scope-"));
 process.env.WORKBENCH_DATA = join(scratch, "data");
 process.env.WORKBENCH_PROJECT_ROOT = join(scratch, "project");
-const { deliveryStages } = await import("../app/delivery.mjs");
+const { deliveryStages, releasePR } = await import("../app/delivery.mjs");
 
 const head = "1".repeat(40),
   merge = "2".repeat(40);
@@ -99,4 +99,20 @@ test("review receipts count only for their own repository, PR and head", () => {
     view(7, { head: "9".repeat(40) }),
   );
   assert.equal(step(moved, "merge").code, "needs-review");
+});
+
+
+test("a cumulative release uses a separate approved release PR with its own exact target", () => {
+  const origin = link(7), next = link(8);
+  const target = {sourceSha:"3".repeat(40), digest:"sha256:"+"4".repeat(64), configRevision:"5".repeat(40), apps:["api"]};
+  const scope = { repository: origin.repository, pr: origin.number, merge, target };
+  const v = { n: 2, format:"markdown", body:next.url+"\n\n```relaywright-release\n"+JSON.stringify(scope)+"\n```" };
+  const f = {...flow([], [v], null), releases:[{kind:"Release candidate PR",source:next.url,revision:target.sourceSha}]};
+  assert.equal(releasePR(f, origin), origin);
+  assert.equal(releasePR({...f,approved:2,releases:[]},origin), origin);
+  const selected = releasePR({...f,approved:2}, origin);
+  assert.equal(selected.number, next.number);
+  assert.deepEqual(selected.target, target);
+  assert.equal(selected.original.number, origin.number);
+  assert.equal(releasePR({...f,approved:2,releases:[{...f.releases[0],revision:merge}]}, origin), origin);
 });

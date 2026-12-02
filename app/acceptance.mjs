@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { digest, event, need, now, safeUrl, str } from "./store.mjs";
+import { inflateSync } from "node:zlib";
+import { digest, event, need, now, safeUrl, stages, str } from "./store.mjs";
 export const surfaces = ["backend", "web", "mobile-rendering"];
 export const captureMethods = [
   "iOS Simulator",
@@ -48,6 +49,18 @@ export function classify(db, f, { surface, remember }) {
     surface + (f.acceptance?.required ? " · mobile-visual" : ""),
   );
 }
+// A reply is identified by its message ID, archive hash and incident together.
+const bindingOf = (reply) => ({
+  reply: reply.sha256,
+  replyId: reply.id,
+  incident: reply.incident,
+});
+const sameReply = (binding, reply) =>
+  !!binding &&
+  !!reply &&
+  binding.reply === reply.sha256 &&
+  binding.replyId === reply.id &&
+  binding.incident === reply.incident;
 export function bindReply(f, dataDir, { replyId, text, hash, incident }) {
   need(f.acceptance?.required, "此流程不需要移动端显示验收", 409);
   const id = str(replyId, 200);
@@ -68,7 +81,7 @@ export function bindReply(f, dataDir, { replyId, text, hash, incident }) {
   writeFileSync(join(dataDir, "replies", sha256 + ".txt"), text, {
     mode: 0o600,
   });
-  const previous = f.acceptance.reply?.sha256;
+  const previous = f.acceptance.reply;
   f.acceptance.reply = {
     id,
     sha256,
@@ -77,8 +90,9 @@ export function bindReply(f, dataDir, { replyId, text, hash, incident }) {
     incident: source,
     at: now(),
   };
-  // Screenshots of another reply no longer prove anything about this one.
-  if (previous && previous !== sha256) {
+  // Screenshots of another message, even one with identical text, no longer
+  // prove anything about this one.
+  if (previous && !sameReply(bindingOf(previous), f.acceptance.reply)) {
     f.acceptance.before = null;
     f.acceptance.after = null;
   }
@@ -99,10 +113,32 @@ function pngSize(buf) {
 // Real simulator captures are full device screens; tiny images are synthetic.
 const fullScreen = (size) =>
   !!size && Math.min(size.width, size.height) >= 320 && size.height >= 480;
+// A solid fill decodes to a handful of byte values; any rendered screen with
+// text or controls produces far more.
+function uniform(buf) {
+  const parts = [];
+  for (let i = 8; i + 8 <= buf.length; ) {
+    const len = buf.readUInt32BE(i);
+    if (buf.toString("ascii", i + 4, i + 8) === "IDAT")
+      parts.push(buf.subarray(i + 8, i + 8 + len));
+    i += 12 + len;
+  }
+  let raw;
+  try {
+    raw = inflateSync(Buffer.concat(parts), { maxOutputLength: 64 * 1024 * 1024 });
+  } catch {
+    return true;
+  }
+  const seen = new Set();
+  for (let i = 0; i < raw.length && seen.size < 16; i++) seen.add(raw[i]);
+  return seen.size < 16;
+}
+const synthetic = "截图像是纯色合成图，不像模拟器截屏";
 // Metadata for a simctl PNG captured outside the workbench and imported.
 export function simulatorImport(q, buf) {
   need(q.get("platform") === "iOS", "iOS Simulator 截图须标记为 iOS 客户端");
   need(fullScreen(pngSize(buf)), "需要完整的 iOS Simulator 整屏 PNG");
+  need(!uniform(buf), synthetic);
   const model = str(q.get("model"), 80),
     os = str(q.get("os"), 40);
   need(/^iOS \d+(?:\.\d+){0,2}$/.test(os), "系统版本格式应为 iOS 18.2");
@@ -138,12 +174,18 @@ function simulatorShot(f, dataDir, id) {
   need(digest(buf) === e.sha256, "截图文件与归档哈希不一致", 409);
   const size = pngSize(buf);
   need(fullScreen(size), "截图尺寸不像模拟器整屏截图");
+  need(!uniform(buf), synthetic);
   return { e, size };
 }
 function pairProblem(before, after) {
   if (before.evidence === after.evidence || before.sha256 === after.sha256)
     return "前后截图必须是两张不同的图片";
-  if (before.reply !== after.reply) return "前后截图须绑定同一原始回复";
+  if (
+    before.reply !== after.reply ||
+    before.replyId !== after.replyId ||
+    before.incident !== after.incident
+  )
+    return "前后截图须绑定同一原始回复";
   return null;
 }
 export function bindEvidence(f, dataDir, { evidence, role }) {
@@ -162,7 +204,7 @@ export function bindEvidence(f, dataDir, { evidence, role }) {
     build: e.build,
     captured: e.captured || e.time,
     provenance: e.provenance || "operator",
-    reply: a.reply.sha256,
+    ...bindingOf(a.reply),
     at: now(),
   };
   if (role === "after") {
@@ -185,21 +227,38 @@ export function acceptanceState(f) {
   if (!a?.required) return { required: false, code: "not-required" };
   const shot = (b) =>
     b && f.evidence.find((e) => e.id === b.evidence && e.sha256 === b.sha256);
-  const reply = a.reply?.sha256,
+  const reply = a.reply,
     before = shot(a.before),
     after = shot(a.after);
+  // Bindings made before message identity was recorded fail sameReply and
+  // must be bound again.
   const code = !reply
     ? "missing-reply"
-    : !before || a.before.reply !== reply
+    : !before || !sameReply(a.before, reply)
       ? "missing-before"
-      : !after || a.after.reply !== reply
+      : !after || !sameReply(a.after, reply)
         ? "missing-after"
         : pairProblem(a.before, a.after)
           ? "mismatch"
-          : after.review?.verdict !== "passed"
+          : // A review given before this binding judged some other pairing.
+            after.review?.verdict !== "passed" ||
+              !(after.review.at >= a.after.at)
             ? "after-review"
             : "satisfied";
   return { required: true, code, satisfied: code === "satisfied" };
 }
 export const accepted = (f) =>
   !f.acceptance?.required || acceptanceState(f).satisfied;
+// A closed flow whose acceptance no longer holds goes back to Release.
+export function reopenIfUnaccepted(f) {
+  const last = stages[f.type].length - 1;
+  if (f.stage !== last || accepted(f)) return false;
+  f.stage = last - 1;
+  event(
+    f,
+    "Workbench",
+    "移动端显示验收失效",
+    acceptanceState(f).code + " · " + stages[f.type][last - 1],
+  );
+  return true;
+}
