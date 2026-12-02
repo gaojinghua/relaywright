@@ -60,6 +60,7 @@ for (const file of [
   "app/agents.mjs",
   "app/acceptance.mjs",
   "app/integrations.mjs",
+  "app/linear-create.mjs",
   "app/capture.mjs",
   "app/delivery.mjs",
   "package-lock.json",

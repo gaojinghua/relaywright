@@ -51,6 +51,8 @@ const inboxState = {
   focus: "",
   scroll: 0,
   restore: false,
+  filter: sessionStorage.getItem("relaywright.inbox.status") || "open",
+  selected: new Set(),
 };
 const priorityLabels = [
   ["No priority", "无优先级"],
@@ -62,7 +64,14 @@ const priorityLabels = [
 function inboxPage() {
   const actions =
     (state.global.linear
-      ? btn("refresh-inbox", bi("Refresh", "刷新"), "History")
+      ? btn(
+          "new-linear-issue",
+          bi("New issue", "新建工单"),
+          "Plus",
+          "primary",
+        ) +
+        btn("batch-linear-issues", bi("Create in bulk", "批量新建"), "Layers") +
+        btn("refresh-inbox", bi("Refresh", "刷新"), "History")
       : "") +
     btn("import-issue", bi("Import issue JSON", "导入工单 JSON"), "FileText");
   return (
@@ -72,6 +81,82 @@ function inboxPage() {
     '">' +
     inboxContents() +
     "</section>"
+  );
+}
+function visibleInboxRows() {
+  const { rows, filter } = inboxState;
+  return (rows || []).filter(
+    (row) =>
+      filter === "all" ||
+      (filter === "open" ? !row.closed : "status:" + row.status === filter),
+  );
+}
+function inboxControls(rows) {
+  const counts = new Map();
+  for (const row of rows)
+    counts.set(row.status, (counts.get(row.status) || 0) + 1);
+  const { filter, selected } = inboxState;
+  if (filter.startsWith("status:") && !counts.has(filter.slice(7)))
+    counts.set(filter.slice(7), 0);
+  const option = (value, label, count) =>
+    '<option value="' +
+    esc(value) +
+    '"' +
+    (value === filter ? " selected" : "") +
+    ">" +
+    esc(label) +
+    " (" +
+    count +
+    ")</option>";
+  const choices =
+    option(
+      "open",
+      bi("All open", "全部待办"),
+      rows.filter((r) => !r.closed).length,
+    ) +
+    option("all", bi("All statuses", "全部状态"), rows.length) +
+    [...counts.keys()]
+      .sort((a, b) => a.localeCompare(b))
+      .map((s) =>
+        option("status:" + s, s || bi("No status", "无状态"), counts.get(s)),
+      )
+      .join("");
+  const tools = selected.size
+    ? '<div class="tools"><span>' +
+      bi(selected.size + " selected", "已选 " + selected.size + " 张") +
+      "</span>" +
+      btn(
+        "bulk-flows",
+        bi("Start workflows", "批量接入流程"),
+        "",
+        "primary small",
+      ) +
+      btn("clear-inbox-selection", bi("Clear", "清空选择"), "", "quiet small") +
+      "</div>"
+    : "";
+  const previous = sessionStorage.getItem("relaywright.linear.last-result")
+    ? btn(
+        "linear-last-result",
+        bi("Last creation results", "上次创建结果"),
+        "",
+        "quiet small",
+      )
+    : "";
+  const selectVisible = visibleInboxRows().length
+    ? '<label class="select-visible"><input type="checkbox" data-inbox-all id="inbox-select-mobile">' +
+      bi("Select shown", "全选当前列表") +
+      "</label>"
+    : "";
+  return (
+    '<div class="inbox-filters"><label>' +
+    bi("Status", "状态") +
+    ' <select id="inbox-status">' +
+    choices +
+    "</select></label>" +
+    selectVisible +
+    tools +
+    previous +
+    "</div>"
   );
 }
 function inboxContents() {
@@ -109,17 +194,23 @@ function inboxContents() {
         "Priority first · Newest first within each priority",
         "紧急优先 · 同级按创建时间从新到旧",
       );
+  const visible = visibleInboxRows();
   const summary =
     '<div class="inbox-summary"><strong>' +
-    esc(bi(rows.length + " open issues", rows.length + " 张待办工单")) +
+    esc(
+      inboxState.filter === "open"
+        ? bi(visible.length + " open issues", visible.length + " 张待办工单")
+        : bi(visible.length + " issues", visible.length + " 张工单"),
+    ) +
     '</strong><span role="status">' +
     esc(updated) +
-    "</span></div>";
-  if (!rows.length)
+    "</span></div>" +
+    inboxControls(rows);
+  if (!visible.length)
     return (
       alert +
       summary +
-      empty(bi("No assigned open issues.", "没有分配给我的待办工单。"))
+      empty(bi("No issues match this status.", "当前状态下没有工单。"))
     );
   const fmt = new Intl.DateTimeFormat(lang === "zh" ? "zh-CN" : "en-GB", {
     year: "numeric",
@@ -138,10 +229,14 @@ function inboxContents() {
   return (
     alert +
     summary +
-    '<table class="inbox-table"><thead><tr>' +
+    '<table class="inbox-table"><thead><tr><th class="select-issue"><input type="checkbox" data-inbox-all id="inbox-select-all" aria-label="' +
+    bi("Select all shown", "选中当前显示的工单") +
+    '"' +
+    (visible.every((r) => inboxState.selected.has(r.id)) ? " checked" : "") +
+    "></th>" +
     columns.map((v) => '<th scope="col">' + esc(v) + "</th>").join("") +
     "</tr></thead><tbody>" +
-    rows
+    visible
       .map((row) => {
         const priority =
           Number.isInteger(row.priority) && priorityLabels[row.priority]
@@ -162,7 +257,13 @@ function inboxContents() {
           esc(row.id) +
           '" class="rank-' +
           priority +
-          '"><td class="inbox-priority"><span class="priority-chip"><i></i>' +
+          '"><td class="select-issue"><input type="checkbox" data-select-issue="' +
+          esc(row.id) +
+          '" aria-label="' +
+          esc(bi("Select ", "选择 ") + row.id) +
+          '"' +
+          (inboxState.selected.has(row.id) ? " checked" : "") +
+          '></td><td class="inbox-priority"><span class="priority-chip"><i></i>' +
           esc(bi(...priorityLabels[priority])) +
           '</span></td><th scope="row"><button class="inbox-issue" data-act="choose-issue" data-id="' +
           esc(row.id) +
@@ -186,14 +287,27 @@ function inboxContents() {
 function paintInbox() {
   const el = document.getElementById("inbox-list");
   if (!el || state.page !== "inbox") return;
-  const focused = el.contains(document.activeElement)
-    ? document.activeElement.dataset.id
+  const active = el.contains(document.activeElement)
+    ? document.activeElement
     : null;
   el.innerHTML = inboxContents();
-  if (focused)
-    el.querySelector(
-      '[data-act="choose-issue"][data-id="' + CSS.escape(focused) + '"]',
-    )?.focus({ preventScroll: true });
+  const visible = visibleInboxRows();
+  for (const all of el.querySelectorAll("[data-inbox-all]")) {
+    all.checked =
+      visible.length > 0 && visible.every((r) => inboxState.selected.has(r.id));
+    all.indeterminate =
+      !all.checked && visible.some((r) => inboxState.selected.has(r.id));
+  }
+  if (active) {
+    const selector = active.id
+      ? "#" + CSS.escape(active.id)
+      : active.dataset.selectIssue
+        ? '[data-select-issue="' + CSS.escape(active.dataset.selectIssue) + '"]'
+        : active.dataset.id
+          ? '[data-id="' + CSS.escape(active.dataset.id) + '"]'
+          : null;
+    if (selector) el.querySelector(selector)?.focus({ preventScroll: true });
+  }
   if (inboxState.restore && inboxState.rows) {
     inboxState.restore = false;
     requestAnimationFrame(() => {
@@ -214,12 +328,15 @@ async function loadLinearInbox() {
   paintInbox();
   try {
     inboxState.rows = await api(
-      "linear/inbox",
+      "linear/inbox?scope=all",
       undefined,
       false,
       AbortSignal.timeout(45000),
     );
     inboxState.updated = Date.now();
+    const ids = new Set(inboxState.rows.map((r) => r.id));
+    for (const id of inboxState.selected)
+      if (!ids.has(id)) inboxState.selected.delete(id);
   } catch (error) {
     inboxState.error = error.message;
   } finally {
@@ -393,12 +510,7 @@ function chooseInboxIssue(id) {
     location.hash = flowLink(existing);
     return;
   }
-  const names = (issue.labels || []).join(" ");
-  const suggested = /bug|缺陷|修复/i.test(names)
-    ? "bug"
-    : /refactor|重构/i.test(names)
-      ? "refactor"
-      : "feature";
+  const suggested = suggestedFlowType(issue);
   form(
     issue.id + " · " + issue.title,
     field(L("流程类型"), sel("type", types, suggested)) +
@@ -446,6 +558,7 @@ async function authDialog(kind, host) {
 document.addEventListener("click", async (e) => {
   const hit = e.target.closest("[data-act]");
   if (!hit) {
+    if (e.target.closest("input,select,label,.select-issue")) return;
     const row = e.target.closest("tr[data-inbox-id]");
     if (row && !window.getSelection()?.toString()) chooseInboxIssue(row.dataset.inboxId);
     return;
@@ -570,6 +683,20 @@ document.addEventListener("click", async (e) => {
       case "refresh-inbox":
         await loadLinearInbox();
         break;
+      case "new-linear-issue":
+      case "batch-linear-issues":
+        await openIssueComposer(hit.dataset.act === "batch-linear-issues");
+        break;
+      case "bulk-flows":
+        bulkInboxFlows();
+        break;
+      case "linear-last-result":
+        drawer(bi("Last creation results", "上次创建结果"), linearCreationReport(JSON.parse(sessionStorage.getItem("relaywright.linear.last-result") || "[]")));
+        break;
+      case "clear-inbox-selection":
+        inboxState.selected.clear();
+        paintInbox();
+        break;
       case "choose-issue":
         chooseInboxIssue(hit.dataset.id);
         break;
@@ -645,4 +772,363 @@ function accountButtons() {
       .join("") +
     "</div>"
   );
+}
+
+document.addEventListener("change", (e) => {
+  const control = e.target;
+  if (control.id === "inbox-status") {
+    inboxState.filter = control.value;
+    sessionStorage.setItem("relaywright.inbox.status", control.value);
+    inboxState.restore = false;
+  } else if (
+    control.hasAttribute("data-inbox-all") ||
+    control.dataset.selectIssue
+  ) {
+    const ids = control.hasAttribute("data-inbox-all")
+      ? visibleInboxRows().map((r) => r.id)
+      : [control.dataset.selectIssue];
+    for (const id of ids) {
+      if (control.checked) inboxState.selected.add(id);
+      else inboxState.selected.delete(id);
+    }
+  } else return;
+  paintInbox();
+});
+
+function suggestedFlowType(issue) {
+  const names = (issue.labels || []).join(" ");
+  if (/bug|缺陷|修复/i.test(names)) return "bug";
+  return /refactor|重构/i.test(names) ? "refactor" : "feature";
+}
+
+function bulkInboxFlows() {
+  const chosen = inboxState.rows.filter((r) => inboxState.selected.has(r.id));
+  if (!chosen.length) return;
+  const existing = new Set(state.global.flows.map((f) => f.issue));
+  const fields = chosen
+    .map(
+      (r) =>
+        '<div class="batch-flow-row"><span><b>' +
+        esc(r.id) +
+        "</b> " +
+        esc(r.title) +
+        "</span>" +
+        (existing.has(r.id)
+          ? small(bi("Already linked", "已有流程"))
+          : sel("type-" + r.id, types, suggestedFlowType(r))) +
+        "</div>",
+    )
+    .join("");
+  const title = bi("Start workflows", "批量接入流程");
+  form(
+    title,
+    field(L("项目工作目录"), inp("workspace", state.global.project)) + fields,
+    async (d) => {
+      const failed = [];
+      for (const r of chosen) {
+        if (!inboxState.selected.has(r.id)) continue;
+        try {
+          if (!existing.has(r.id))
+            await api("flows", {
+              linear: r.id,
+              type: d.get("type-" + r.id),
+              workspace: d.get("workspace"),
+            });
+          inboxState.selected.delete(r.id);
+        } catch (e) {
+          failed.push(r.id + " · " + e.message);
+        }
+      }
+      paintInbox();
+      if (failed.length) throw Error(failed.join("\n"));
+      toast(
+        bi(
+          "Selected issues are linked to workflows.",
+          "已将所选工单接入流程。",
+        ),
+      );
+    },
+    title,
+  );
+}
+
+function linearCreationReport(results) {
+  const done = results.filter((r) => r.state === "created").length;
+  return (
+    '<div class="creation-report"><p role="status">' +
+    esc(
+      bi(
+        done + " of " + results.length + " created in Linear",
+        "已在 Linear 创建 " + done + " / " + results.length + " 张",
+      ),
+    ) +
+    "</p><ul>" +
+    results
+      .map(
+        (r) =>
+          "<li>" +
+          (r.id
+            ? ext(r.url, r.id) || esc(r.id)
+            : "<strong>" +
+              (r.state === "rejected"
+                ? bi("Rejected by Linear", "Linear 已拒绝")
+                : bi("Unconfirmed", "结果待核对")) +
+              "</strong>") +
+          " <span>" +
+          esc(r.title) +
+          "</span></li>",
+      )
+      .join("") +
+    "</ul>" +
+    (done < results.length
+      ? "<p>" +
+        bi(
+          "Check Linear before resubmitting unconfirmed items.",
+          "请先在 Linear 核对结果待确认的工单，避免重复创建。",
+        ) +
+        "</p>"
+      : "") +
+    "</div>"
+  );
+}
+
+async function openIssueComposer(bulk) {
+  const title = bulk
+    ? bi("Create issues in bulk", "批量新建工单")
+    : bi("New Linear issue", "新建 Linear 工单");
+  const savedKey = "relaywright.linear." + (bulk ? "batch" : "single");
+  drawer(
+    title,
+    '<p role="status">' + bi("Loading teams…", "正在读取团队…") + "</p>",
+  );
+  const loading = $("#dc").firstElementChild;
+  let teams;
+  try {
+    teams = await api("linear/teams");
+  } catch (error) {
+    if (dlg.open && loading.isConnected)
+      drawer(
+        title,
+        '<p role="alert">' +
+          esc(error.message) +
+          "</p>" +
+          btn(
+            bulk ? "batch-linear-issues" : "new-linear-issue",
+            bi("Retry", "重试"),
+          ),
+      );
+    return;
+  }
+  if (!dlg.open || !loading.isConnected) return;
+  if (!teams.length) {
+    drawer(
+      title,
+      empty(
+        bi(
+          "No writable Linear team is available.",
+          "当前没有可用的 Linear 团队。",
+        ),
+      ),
+    );
+    return;
+  }
+  const teamList = Object.fromEntries(teams.map((t) => [t.id, t.name]));
+  const lastTeam = sessionStorage.getItem("relaywright.linear.team");
+  const priorityList = Object.fromEntries(
+    priorityLabels.map((pair, i) => [i, bi(...pair)]),
+  );
+  const draft = JSON.parse(sessionStorage.getItem(savedKey) || "null");
+  const contents = [
+    field(
+      bi("Team", "团队"),
+      sel("team", teamList, draft?.team || lastTeam || teams[0].id),
+    ),
+    field(bi("Status", "状态"), '<select name="state"></select>'),
+    field(
+      bi("Priority", "优先级"),
+      sel("priority", priorityList, draft?.priority ?? 0),
+    ),
+    field(
+      bulk
+        ? bi("Titles · one per line", "工单标题（每行一张）")
+        : bi("Title", "标题"),
+      bulk
+        ? area("titles", draft?.text || "")
+        : inp("titles", draft?.text || ""),
+    ),
+    bulk
+      ? ""
+      : field(
+          bi("Description", "描述"),
+          area("description", draft?.description || "", false),
+        ),
+    '<p class="dim">' +
+      (bulk ? '<span id="create-count"></span> · ' : "") +
+      bi("Assigned to you in Linear.", "创建后在 Linear 中指派给你。") +
+      "</p>",
+  ].join("");
+  drawer(
+    title,
+    "<form>" +
+      contents +
+      '<p class="error" role="alert" id="create-error"></p><div class="tools"><button type="submit" class="btn primary">' +
+      bi("Create in Linear", "在 Linear 创建") +
+      "</button>" +
+      btn("close", L("取消"), "", "quiet") +
+      "</div></form>",
+  );
+  const el = $("#dc form"),
+    fields = el.elements,
+    submit = el.querySelector("[type=submit]"),
+    error = el.querySelector("#create-error");
+  if (bulk) {
+    const count = el.querySelector("#create-count");
+    const update = () => {
+      const n = fields.titles.value
+        .split(/\r?\n/)
+        .filter((line) => line.trim()).length;
+      count.textContent = bi(
+        n + (n === 1 ? " issue" : " issues"),
+        n + " 张工单",
+      );
+    };
+    fields.titles.addEventListener("input", update);
+    update();
+  }
+  el.onsubmit = (e) => e.preventDefault();
+  const defaultState = () =>
+    '<option value="">' + bi("Team default", "团队默认状态") + "</option>";
+  let sequence = 0,
+    sending = false,
+    itemKeys = draft?.itemKeys || {},
+    previousScope = draft?.scope || "";
+  const persist = () =>
+    sessionStorage.setItem(
+      savedKey,
+      JSON.stringify({
+        team: fields.team.value,
+        state: fields.state.value,
+        priority: fields.priority.value,
+        text: fields.titles.value,
+        description: fields.description?.value || "",
+        itemKeys,
+        scope: previousScope,
+      }),
+    );
+  async function loadStates(pick = "") {
+    const ticket = ++sequence;
+    fields.state.innerHTML = defaultState();
+    fields.state.disabled = true;
+    submit.disabled = true;
+    error.textContent = "";
+    try {
+      const states = await api(
+        "linear/statuses?team=" + encodeURIComponent(fields.team.value),
+      );
+      if (!el.isConnected || ticket !== sequence) return;
+      fields.state.innerHTML =
+        defaultState() +
+        states
+          .map(
+            (s) =>
+              '<option value="' + esc(s.id) + '">' + esc(s.name) + "</option>",
+          )
+          .join("");
+      if (states.some((s) => s.id === pick)) fields.state.value = pick;
+    } catch (e) {
+      if (el.isConnected && ticket === sequence) error.textContent = e.message;
+    } finally {
+      if (el.isConnected && ticket === sequence) {
+        fields.state.disabled = false;
+        submit.disabled = sending;
+      }
+    }
+  }
+  el.addEventListener("input", persist);
+  fields.team.onchange = () => {
+    sessionStorage.setItem("relaywright.linear.team", fields.team.value);
+    void loadStates();
+  };
+  fields.state.onchange = persist;
+  await loadStates(draft?.state);
+  if (!el.isConnected) return;
+  el.onsubmit = async (e) => {
+    e.preventDefault();
+    if (sending || fields.state.disabled) return;
+    const text = fields.titles.value;
+    const titles = (bulk ? text.split(/\r?\n/) : [text])
+      .map((t) => t.trim())
+      .filter(Boolean);
+    if (
+      !titles.length ||
+      titles.length > 100 ||
+      titles.some((t) => t.length > 255)
+    ) {
+      error.textContent = bi(
+        "Enter 1–100 titles, up to 255 characters each.",
+        "请填写 1 至 100 个标题，每个标题最多 255 个字符。",
+      );
+      return;
+    }
+    const team = fields.team.value,
+      state = fields.state.value,
+      priority = Number(fields.priority.value);
+    const description = fields.description?.value.trim() || "";
+    const scope = JSON.stringify([team, state, priority, description]);
+    if (scope !== previousScope) itemKeys = {};
+    previousScope = scope;
+    const seen = new Map();
+    const slot = (title) => {
+      const index = seen.get(title) || 0;
+      seen.set(title, index + 1);
+      return JSON.stringify([title, index]);
+    };
+    const items = titles.map((title) => {
+      const prop = slot(title);
+      const key = itemKeys[prop] || crypto.randomUUID();
+      itemKeys[prop] = key;
+      return { key, title, description };
+    });
+    persist();
+    sending = true;
+    submit.disabled = true;
+    const original = submit.textContent;
+    submit.textContent = bi("Creating…", "正在创建…");
+    try {
+      const { results } = await api("linear/issues", {
+        team,
+        state,
+        priority,
+        items,
+      });
+      const remaining = results.filter((r) => r.state !== "created");
+      if (!remaining.length) sessionStorage.removeItem(savedKey);
+      else {
+        seen.clear();
+        itemKeys = Object.fromEntries(
+          remaining.map((r) => [slot(r.title), r.key]),
+        );
+        fields.titles.value = remaining.map((r) => r.title).join("\n");
+        persist();
+      }
+      sessionStorage.setItem(
+        "relaywright.linear.last-result",
+        JSON.stringify(results),
+      );
+      if (el.isConnected && dlg.open)
+        drawer(
+          title,
+          linearCreationReport(results) +
+            btn("close", bi("Done", "完成"), "", "primary"),
+        );
+      inboxState.updated = 0;
+      await loadLinearInbox();
+    } catch (e) {
+      if (el.isConnected) error.textContent = e.message;
+    } finally {
+      sending = false;
+      submit.disabled = false;
+      submit.textContent = original;
+    }
+  };
 }

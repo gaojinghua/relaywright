@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto";
 import { create as linearTracker } from "@composio/ao-plugin-tracker-linear";
 import { need, str } from "./store.mjs";
 import { command } from "./agents.mjs";
+import { linearCreator } from "./linear-create.mjs";
 const parseBlocks = (r) => {
   need(!r.isError, "Linear 返回错误，请检查工作区权限", 502);
   if (r.structuredContent) return r.structuredContent;
@@ -32,6 +33,7 @@ function inboxRow(issue) {
     id: issue.identifier || issue.id,
     title: issue.title,
     status: issue.state?.name ?? issue.status?.name ?? issue.status ?? "",
+    ...(issue.closed ? {closed: true} : {}),
     labels: (issue.labels?.nodes || issue.labels || []).map(
       (label) => label.name || label,
     ),
@@ -116,6 +118,7 @@ export function linearConnection(
   };
   return {
     status: connected,
+    creation: linearCreator(db, connect, parseBlocks),
     progress: () => ({
       status: ["finishing", "failed", "denied"].includes(attempt.status)
         ? attempt.status
@@ -161,7 +164,7 @@ export function linearConnection(
         throw e;
       }
     },
-    inbox: async () => {
+    inbox: async (includeClosed = false) => {
       const graph = Boolean(process.env.LINEAR_API_KEY);
       need(
         graph || db.setting("linear-tokens"),
@@ -183,7 +186,9 @@ export function linearConnection(
             },
             body: JSON.stringify({
               query:
-                'query Inbox($cursor:String){viewer{assignedIssues(first:100,after:$cursor,filter:{state:{type:{nin:["completed","canceled","duplicate"]}}}){nodes{identifier title priority createdAt state{name type} labels{nodes{name}}} pageInfo{hasNextPage endCursor}}}}',
+                'query Inbox($cursor:String){viewer{assignedIssues(first:100,after:$cursor' +
+                (includeClosed ? '' : ',filter:{state:{type:{nin:["completed","canceled","duplicate"]}}}') +
+                '){nodes{identifier title priority createdAt state{name type} labels{nodes{name}}} pageInfo{hasNextPage endCursor}}}}',
               variables: { cursor },
             }),
           });
@@ -220,8 +225,9 @@ export function linearConnection(
               issue.status ||
               "",
           ).toLowerCase();
-          if (!["done", "completed", "cancelled", "canceled", "duplicate"].includes(status))
-            issues.set(issue.identifier || issue.id, issue);
+          const closed = ["done", "completed", "cancelled", "canceled", "duplicate"].includes(status);
+          if (includeClosed || !closed)
+            issues.set(issue.identifier || issue.id, {...issue, closed});
         }
         cursor = page?.hasNextPage
           ? page.endCursor || page.nextCursor || page.cursor

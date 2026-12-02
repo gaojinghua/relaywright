@@ -399,7 +399,12 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (method === "GET" && path === "/api/linear/inbox") {
-      json(res, await linear.inbox());
+      json(res, await linear.inbox(url.searchParams.get("scope") === "all"));
+      return;
+    }
+    if (method === "GET" && ["/api/linear/teams", "/api/linear/statuses"].includes(path)) {
+      need(linear.status(), "请先在授权中心连接 Linear", 409);
+      json(res, path.endsWith("/teams") ? await linear.creation.teams() : await linear.creation.statuses(url.searchParams.get("team")));
       return;
     }
     if (method === "GET" && path === "/api/connections/status") {
@@ -549,6 +554,11 @@ const server = http.createServer(async (req, res) => {
     }
     if (path === "/api/linear/auth") {
       json(res, await linear.authorize());
+      return;
+    }
+    if (path === "/api/linear/issues") {
+      need(linear.status(), "请先在授权中心连接 Linear", 409);
+      json(res, await linear.creation.createBatch(b));
       return;
     }
     if (path === "/api/flows") {

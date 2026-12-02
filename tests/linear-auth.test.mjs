@@ -163,5 +163,6 @@ test("Linear PKCE supports denial, retry and a callback after an app restart", a
     (await restarted.inbox()).map((issue) => issue.id),
     ["ENG-13", "ENG-12", "ENG-7", "ENG-8"],
   );
+  assert.deepEqual((await restarted.inbox(true)).filter(r=>r.closed).map(r=>r.id), ["ENG-9","ENG-10"]);
   await assert.rejects(restarted.callback("fixture-code", state));
 });

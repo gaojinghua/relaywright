@@ -916,13 +916,26 @@ html[lang="en"] .stop {
 .inbox-list { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; overflow: clip; }
 .inbox-summary { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 20px; padding: 18px 22px; }
 .inbox-summary strong { color: var(--ink); font-size: 15px; }
+.inbox-filters { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; padding: 0 22px 16px; }
+.inbox-filters label { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--mute); }
+.inbox-filters select { background: var(--paper); color: var(--ink); width: auto; max-width: 100%; border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; }
+.inbox-filters .tools { align-items: center; font-size: 12px; }
+.inbox-filters .select-visible { display: none; }
+.batch-flow-row { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: baseline; border-top: 1px solid var(--line); padding: 8px 0; }
+.creation-report li { margin: 5px 0; overflow-wrap: anywhere; }
+.creation-report { padding: 4px 20px 8px; }
+.creation-report ul { padding-inline-start: 18px; }
+.creation-report + button { margin: 0 20px 16px; }
+#create-error:empty { display: none; }
 .inbox-summary span, .inbox-status, .inbox-created { color: #545e70; font-size: 12px; }
 .inbox-empty, .inbox-list > .error { margin: 0; padding: 20px 22px; }
 .inbox-table { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: left; }
 .inbox-table thead { color: #576274; background: #f2f2ed; font-size: 12px; }
 .inbox-table th, .inbox-table td { padding: 12px 14px; font-weight: 400; border-top: 1px solid #e4e3da; vertical-align: middle; }
-.inbox-table th:first-child, .inbox-table td:first-child { padding-left: 22px; width: 116px; }
-.inbox-table thead th:nth-child(3) { width: 114px; }
+.inbox-table .select-issue { width: 40px; padding: 0 0 0 16px; }
+.select-issue input { width: 16px; height: 16px; vertical-align: middle; accent-color: var(--blue); cursor: pointer; }
+.inbox-table thead th:nth-child(2) { width: 108px; }
+.inbox-table thead th:nth-child(4) { width: 114px; }
 .inbox-table thead th:last-child { width: 172px; }
 .inbox-table tbody tr { cursor: pointer; transition: background .14s var(--ease); }
 .inbox-table tbody tr:hover, .inbox-table tbody tr:focus-within { background: #f2f6fa; }
@@ -940,14 +953,20 @@ html[lang="en"] .stop {
 .inbox-table .compact-label { display: none; }
 @media (max-width: 740px) {
   .inbox-summary { padding: 13px 15px; }
+  .inbox-filters { padding: 0 15px 12px; }
+  .inbox-filters .select-visible { display: inline-flex; }
+  .select-visible input { width: 16px; height: 16px; accent-color: var(--blue); }
   .inbox-table, .inbox-table tbody { display: block; }
   .inbox-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .inbox-table tbody tr { display: grid; grid-template-columns: auto 1fr; gap: 7px 14px; padding: 13px 15px; border-top: 1px solid var(--line); }
+  .inbox-table tbody tr { display: grid; grid-template-columns: 18px auto 1fr; gap: 7px 10px; padding: 13px 15px; border-top: 1px solid var(--line); }
   .inbox-table tbody :is(td,th), .inbox-table tbody td:first-child { width: auto; border: 0; padding: 0; }
-  .inbox-table tbody th { grid-column: 1/-1; grid-row: 1; }
-  .inbox-table .inbox-priority { grid-row: 2; box-shadow: none; }
-  .inbox-table .inbox-status { grid-row: 2; align-self: center; }
-  .inbox-table .inbox-created { grid-column: 1/-1; }
+  .inbox-table tbody th { grid-column: 2/-1; grid-row: 1; }
+  .inbox-table .select-issue { grid-column: 1; grid-row: 1; }
+  .inbox-table .inbox-priority { grid-column: 2; grid-row: 2; box-shadow: none; }
+  .inbox-table .inbox-status { grid-column: 3; grid-row: 2; align-self: center; }
+  .inbox-table .inbox-created { grid-column: 2/-1; }
+  .page-head:has(+ .inbox-list) { flex-wrap: wrap; gap: 10px; }
+  .page-head:has(+ .inbox-list) .tools { flex-wrap: wrap; justify-content: flex-start; }
   .inbox-table .compact-label { display: inline; color: var(--mute); }
 }
 

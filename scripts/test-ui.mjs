@@ -203,7 +203,7 @@ try {
   await page.route("**/api/linear/status", (route) =>
     route.fulfill({ json: { status: authStatus } }),
   );
-  await page.route("**/api/linear/inbox", (route) =>
+  await page.route("**/api/linear/inbox*", (route) =>
     route.fulfill({
       json: [
         {
@@ -213,6 +213,8 @@ try {
           status: "Todo",
           labels: [],
         },
+        {id:"ENG-22",title:"Other review",status:"In Review",labels:["bug"],priority:2},
+        {id:"ENG-23",title:"Completed example",status:"Done",closed:true,labels:[]},
       ],
     }),
   );
@@ -239,6 +241,56 @@ try {
   await issue.click();
   await page.getByRole("dialog").waitFor();
   await page.getByRole("button", { name: /Close/ }).click();
+  const statusFilter = page.locator("#inbox-status");
+  await statusFilter.selectOption("status:Done");
+  assert.equal(await page.locator("tbody tr").count(),1);
+  await page.getByRole("button",{name:/Completed example/}).waitFor();
+  await statusFilter.selectOption("status:In Review");
+  await page.getByRole("checkbox",{name:"Select ENG-22",exact:true}).check();
+  await statusFilter.selectOption("open");
+  await page.getByRole("checkbox",{name:"Select ENG-21",exact:true}).check();
+  const imported=[];
+  await page.route("**/api/flows",async route=>{
+    imported.push(route.request().postDataJSON().linear);
+    await route.fulfill({json:{id:"fixture-flow"}});
+  });
+  await page.getByRole("button",{name:"Start workflows"}).click();
+  await page.locator("dialog button[type=submit]").click();
+  await page.getByRole("dialog").waitFor({state:"hidden"});
+  assert.deepEqual(imported,["ENG-21","ENG-22"]);
+  // The harness connection flag comes from the simulated OAuth provider.
+  await page.route("**/api/state",async route=>{
+    const response=await route.fetch(), json=await response.json();
+    await route.fulfill({response,json:{...json,linear:true}});
+  });
+  await page.reload();
+  await page.locator("#inbox-status").waitFor();
+  await page.route("**/api/linear/teams",route=>route.fulfill({json:[{id:"test-team",name:"Engineering"}]}));
+  await page.route("**/api/linear/statuses?*",route=>route.fulfill({json:[{id:"review",name:"In Review"}]}));
+  const submissions=[];
+  await page.route("**/api/linear/issues",async route=>{
+    const payload=route.request().postDataJSON();
+    submissions.push(payload);
+    await route.fulfill({json:{results:payload.items.map((i,n)=>({...i,id:"ENG-"+(30+n),state:"created",url:"https://linear.app/example/issue/ENG-"+(30+n)}))}});
+  });
+  for (const [button,titles] of [["New issue","One title"],["Create in bulk","First batch title\nSecond batch title"]]) {
+    await page.getByRole("button",{name:button,exact:true}).click();
+    await page.locator("dialog [name=state]").selectOption("review");
+    await page.locator("dialog [name=titles]").fill(titles);
+    await page.locator("dialog [name=priority]").selectOption("1");
+    await page.getByRole("button",{name:"Create in Linear"}).click();
+    await page.locator("dialog .creation-report").waitFor();
+    const received=submissions.at(-1);
+    assert.deepEqual(received.items.map(i=>i.title),titles.split("\n"));
+    assert.equal(received.team,"test-team");assert.equal(received.state,"review");assert.equal(received.priority,1);
+    assert.equal(await page.locator("dialog .creation-report li").count(),titles.split("\n").length);
+    await page.getByRole("button",{name:"Done",exact:true}).click();
+  }
+  await statusFilter.selectOption("status:In Review");
+  await page.reload();
+  await page.getByRole("button",{name:/Other review/}).waitFor();
+  assert.equal(await statusFilter.inputValue(),"status:In Review");
+  assert.equal(await page.locator("tr[data-inbox-id]").count(),1);
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok(
     await page.evaluate(
