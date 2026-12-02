@@ -56,6 +56,36 @@ test("Linear PKCE supports denial, retry and a callback after an app restart", a
       res.writeHead(202);
       return res.end();
     }
+    if (rpc.method === "tools/call" && rpc.params.name === "list_issues") {
+      const issues = [
+        {
+          id: "ENG-7",
+          uuid: "fixture-uuid",
+          title: "Current issue",
+          status: "Ready",
+          statusType: "unstarted",
+        },
+        {
+          id: "older-uuid",
+          identifier: "ENG-8",
+          title: "Older response",
+          status: { name: "In Progress" },
+        },
+        {
+          id: "ENG-9",
+          title: "Localized status",
+          status: "已发布",
+          statusType: "completed",
+        },
+      ];
+      return send({
+        jsonrpc: "2.0",
+        id: rpc.id,
+        result: {
+          content: [{ type: "text", text: JSON.stringify({ issues }) }],
+        },
+      });
+    }
     send({
       jsonrpc: "2.0",
       id: rpc.id,
@@ -98,5 +128,9 @@ test("Linear PKCE supports denial, retry and a callback after an app restart", a
   const state = retry.searchParams.get("state");
   assert.equal(await restarted.callback("fixture-code", state), "connected");
   assert.equal(restarted.progress().status, "connected");
+  assert.deepEqual(
+    (await restarted.inbox()).map((issue) => issue.id),
+    ["ENG-7", "ENG-8"],
+  );
   await assert.rejects(restarted.callback("fixture-code", state));
 });

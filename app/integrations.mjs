@@ -168,11 +168,13 @@ export function linearConnection(
         .filter(
           (x) =>
             !["done", "canceled", "cancelled", "completed"].includes(
-              String(x.status?.name || x.status).toLowerCase(),
+              String(
+                x.statusType || x.status?.type || x.status?.name || x.status,
+              ).toLowerCase(),
             ),
         )
         .map((x) => ({
-          id: x.identifier,
+          id: x.identifier || x.id,
           title: x.title,
           status: x.status?.name || x.status,
           labels: (x.labels || []).map((a) => a.name || a),
