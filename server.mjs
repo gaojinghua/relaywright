@@ -32,8 +32,24 @@ import { providerStatus, login, authState } from "./app/connections.mjs";
 import { prepareBug, rankProfiles } from "./app/routing.mjs";
 import { recoverRun } from "./app/codex-receipt.mjs";
 import { buildRun, appleRelease } from "./app/release.mjs";
-import { capture, captureForQA } from "./app/capture.mjs";
+import { capture, captureForQA, captureSimulator, bootedSimulators } from "./app/capture.mjs";
 import { machine, updateMachine } from "./app/machine.mjs";
+import {
+  deliveryStatus,
+  startDelivery,
+  recoverDelivery,
+  deliveryLines,
+} from "./app/delivery.mjs";
+import {
+  surfaces,
+  captureMethods,
+  requirementFor,
+  classify,
+  bindReply,
+  bindEvidence,
+  simulatorImport,
+  accepted,
+} from "./app/acceptance.mjs";
 const here = dirname(fileURLToPath(import.meta.url)),
   data = machine.data;
 let projectRoot = machine.root;
@@ -52,6 +68,7 @@ for (const flow of db.list())
           r.error = "服务已重新启动，请核对原会话后再继续。";
         }
     });
+recoverDelivery(db);
 let fetching = null;
 async function refresh() {
   if (!fetching)
@@ -101,6 +118,7 @@ const staticFiles = {
   "/document.js": "web/document.js",
   "/version-diff.mjs": "web/version-diff.mjs",
   "/integrations.js": "web/integrations.js",
+  "/delivery.js": "web/delivery.js",
   "/locale.js": "web/locale.js",
 };
 const staticContents = new Map(
@@ -243,6 +261,7 @@ function writebackText(f, language = "zh") {
         .join(" · "),
     );
   }
+  lines.push(...deliveryLines(f, en));
   return lines.join("\n");
 }
 const server = http.createServer(async (req, res) => {
@@ -385,6 +404,11 @@ const server = http.createServer(async (req, res) => {
       json(res, authState(url.searchParams.get("kind")));
       return;
     }
+    if (method === "GET" && path === "/api/simulators") {
+      const devices = await bootedSimulators();
+      json(res, devices.map(({ udid, name, runtime }) => ({ udid, name, runtime })));
+      return;
+    }
     if (method === "GET" && path === "/api/machine") {
       json(res, {
         root: machine.root,
@@ -396,8 +420,20 @@ const server = http.createServer(async (req, res) => {
     const match = /^\/api\/flows\/([a-zA-Z0-9-]+)(?:\/([a-z-]+))?$/.exec(path);
     if (method === "GET" && match) {
       const f = db.get(match[1]);
+      if (match[2] === "original-reply") {
+        const reply = f.acceptance?.reply;
+        need(reply && /^[a-f0-9]{64}$/.test(reply.sha256), "未绑定原始回复", 404);
+        const text = readFileSync(join(data, "replies", reply.sha256 + ".txt"), "utf8");
+        need(digest(text) === reply.sha256, "原始回复与归档哈希不一致", 409);
+        json(res, { id: reply.id, sha256: reply.sha256, text });
+        return;
+      }
       if (match[2] === "routing") {
         json(res, rankProfiles(f, db.list(), db.setting("quotas", [])));
+        return;
+      }
+      if (match[2] === "delivery") {
+        json(res, await deliveryStatus(f));
         return;
       }
       if (match[2] === "writeback") {
@@ -426,6 +462,15 @@ const server = http.createServer(async (req, res) => {
             ? "webp"
             : null;
       need(ext, "仅接受 PNG、JPEG 和 WebP 截图");
+      const method = url.searchParams.get("method") || "";
+      need(!method || captureMethods.includes(method), "未知的截图方式");
+      // An imported simctl PNG keeps its device, runtime and capture time so
+      // it can be paired with a capture taken inside the workbench.
+      let imported = null;
+      if (method === "iOS Simulator") {
+        need(ext === "png", "iOS Simulator 截图须为 PNG");
+        imported = simulatorImport(url.searchParams, buf);
+      }
       const item = {
         id: randomUUID(),
         sha256: digest(buf),
@@ -433,9 +478,13 @@ const server = http.createServer(async (req, res) => {
         build: str(url.searchParams.get("build"), 100),
         environment: str(url.searchParams.get("environment"), 100),
         name: str(url.searchParams.get("name"), 160),
+        method,
+        provenance: imported ? "import" : "upload",
+        ...imported,
         time: now(),
         version: f.versions.at(-1)?.n || null,
       };
+      if (imported) item.captured ||= item.time;
       const filename = item.id + "." + ext;
       mkdirSync(join(data, "evidence"), { recursive: true, mode: 0o700 });
       writeFileSync(join(data, "evidence", filename), buf, { mode: 0o600 });
@@ -447,8 +496,15 @@ const server = http.createServer(async (req, res) => {
           event(
             f,
             "Local user",
-            "保存验证截图",
-            item.platform + " · " + item.build,
+            imported ? "导入模拟器截图" : "保存验证截图",
+            [
+              item.platform,
+              item.simulator?.model,
+              item.simulator?.os,
+              item.build,
+            ]
+              .filter(Boolean)
+              .join(" · "),
           );
         }),
       );
@@ -511,6 +567,15 @@ const server = http.createServer(async (req, res) => {
         url: issue?.url,
         linearState: issue?.status,
       });
+      if (b.surface) {
+        need(
+          f.type === "bug" && surfaces.includes(b.surface),
+          "未知的缺陷范围",
+        );
+        f.surface = b.surface;
+        const requirement = requirementFor(db, f.type, b.surface);
+        if (requirement) f.acceptance = requirement;
+      }
       const source =
         b.snapshot && !b.linear
           ? "Linear export"
@@ -538,6 +603,26 @@ const server = http.createServer(async (req, res) => {
     if (op === "capture") {
       await once(id + ":capture", () => capture(db, id, b));
       json(res, db.get(id));
+      return;
+    }
+    if (op === "simulator") {
+      await once(id + ":capture", () => captureSimulator(db, id, b));
+      json(res, db.get(id));
+      return;
+    }
+    if (op === "delivery") {
+      // Only the action, reviewed head, merge method and the target the
+      // operator saw are read; executables come from the local config file.
+      json(
+        res,
+        startDelivery(db, id, {
+          action: b.action,
+          head: b.head,
+          method: b.method,
+          expected: b.expected,
+        }),
+        202,
+      );
       return;
     }
     if (op === "bug-fix") {
@@ -667,7 +752,10 @@ const server = http.createServer(async (req, res) => {
           "Reviewed verification screenshot",
           item.review.verdict + " · " + item.review.note,
         );
-      } else if (op === "version") version(f, b);
+      } else if (op === "surface") classify(db, f, b);
+      else if (op === "reply") bindReply(f, data, b);
+      else if (op === "acceptance") bindEvidence(f, data, b);
+      else if (op === "version") version(f, b);
       else if (op === "comment") addComment(f, b);
       else if (op === "resolve") {
         const c = f.comments.find((c) => c.id === b.id);
@@ -695,6 +783,8 @@ const server = http.createServer(async (req, res) => {
             f.approved && f.approved === f.versions.at(-1)?.n,
             "须先批准当前方案版本",
           );
+        if (b.n === stages[f.type].length - 1)
+          need(accepted(f), "移动端显示验收尚未完成", 409);
         f.stage = b.n;
         event(
           f,
@@ -752,7 +842,8 @@ function exitIfIdle() {
       .some(
         (f) =>
           f.runs.some((r) => r.state === "running") ||
-          f.jobs?.some((j) => j.state === "waiting"),
+          f.jobs?.some((j) => j.state === "waiting") ||
+          f.delivery?.receipts?.some((r) => r.state === "running"),
       )
   )
     server.close(() => process.exit(0));

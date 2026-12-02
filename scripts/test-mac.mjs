@@ -53,8 +53,12 @@ for (const file of [
   "web/index.html",
   "web/app.js",
   "web/actions.js",
+  "web/delivery.js",
   "web/version-diff.mjs",
   "app/agents.mjs",
+  "app/acceptance.mjs",
+  "app/capture.mjs",
+  "app/delivery.mjs",
   "package-lock.json",
 ])
   assert.deepEqual(

@@ -6,3 +6,7 @@ dist/
 .DS_Store
 playwright-report/
 test-results/
+# Owner-local delivery adapters and any checked-out private fixtures.
+delivery-providers.json
+fixtures/private/
+*.private.json

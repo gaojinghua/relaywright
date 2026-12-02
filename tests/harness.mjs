@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import net from "node:net";
 import { fileURLToPath } from "node:url";
-export async function harness({ fake = false } = {}) {
+// `setup(data)` may write fixtures into the data directory and returns extra
+// environment variables for the server.
+export async function harness({ fake = false, setup } = {}) {
   const base = process.env.WORKBENCH_TEST_DIR || tmpdir();
   mkdirSync(base, { recursive: true });
   const data = mkdtempSync(join(base, "relaywright-server-"));
@@ -74,6 +76,7 @@ const args=process.argv.slice(2);let text='';process.stdin.setEncoding('utf8');p
     );
     env.WORKBENCH_CHROME = chrome;
   }
+  if (setup) Object.assign(env, setup(data));
   const server = spawn(
     process.execPath,
     [fileURLToPath(new URL("../server.mjs", import.meta.url))],

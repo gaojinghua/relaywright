@@ -1,5 +1,6 @@
 import { isQuotaFailure, queueContinuation } from "./continuation.mjs";
 import { codexReceipt, readVerdict } from "./codex-receipt.mjs";
+import { accepted } from "./acceptance.mjs";
 import { machine, findCLI } from "./machine.mjs";
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
@@ -403,7 +404,9 @@ export function startRun(db, id, input, root) {
     revision:
       "根据正文和段落评论给出可直接保存的新版完整正文。保持原格式。仅输出正文。",
     code: "在指定项目内按交接包实现本次变更；返回改动摘要和需 Codex 验证的行为。",
-    verify: "独立验证交接包的验收条件，报告实际检查、证据和未验证项。",
+    verify: f.type === "bug"
+      ? "用报障原始输入复现缺陷，在受影响客户端回放并验证修复，报告版本、可复核证据及剩余问题。手机 Agent 回复渲染问题需原回复与 iOS Simulator 前后截图，缺失时保持待验收。"
+      : "独立验证交接包的验收条件，报告实际检查、证据和未验证项。",
   }[kind];
   const previous = f.runs.findLast(
     (r) =>
@@ -670,7 +673,7 @@ export function startRun(db, id, input, root) {
           end: now(),
         });
         if (isCodex && qa?.verdict === "passed" && f.type === "bug")
-          f.stage = 4;
+          f.stage = accepted(f) ? 4 : 3;
         if (kind === "revision") {
           const sameBase =
             f.versions.at(-1)?.n === packet.packet.artifact.version;

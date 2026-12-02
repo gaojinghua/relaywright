@@ -196,9 +196,23 @@ document.addEventListener("click", async (ev) => {
               inp("linear", "", false, L("例如 ENG-123")),
             ) +
             field(L("本地任务标题（无工单时填写）"), inp("title", "", false)) +
+            field(
+              bi("Defect scope (bug fixes)", "缺陷范围（Bug 修复）"),
+              sel("surface", {
+                "": bi("Not classified", "未设置"),
+                backend: bi("Backend only", "仅后端"),
+                web: bi("Web display", "网页显示"),
+                "mobile-rendering": bi(
+                  "Mobile Thread/display rendering",
+                  "移动端会话/显示渲染",
+                ),
+              }),
+            ) +
             field(L("项目工作目录"), inp("workspace", state.global.project)),
           async (d) => {
-            const r = await api("flows", Object.fromEntries(d));
+            const b = Object.fromEntries(d);
+            if (b.type !== "bug") delete b.surface;
+            const r = await api("flows", b);
             location.hash = flowLink(r);
           },
           L("创建流程"),

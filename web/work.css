@@ -395,6 +395,77 @@ button {
   background: #e0efe8;
   color: #28654c;
 }
+.delivery {
+  margin-bottom: 16px;
+}
+.steps {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.step {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  gap: 10px;
+  padding: 10px 0;
+  border-top: 1px solid #e6e8ec;
+}
+.step-icon {
+  color: #8a94a3;
+  padding-top: 1px;
+}
+.step.done .step-icon {
+  color: #28654c;
+}
+.step.blocked .step-icon,
+.step.failed .step-icon {
+  color: #93422c;
+}
+.step.active .step-icon,
+.step.ready .step-icon {
+  color: #315b8c;
+}
+.step-body {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  font-size: 13px;
+}
+.step-body .tools:empty {
+  display: none;
+}
+.step-detail {
+  display: grid;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+.target {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 3px 12px;
+  margin: 4px 0;
+  font-size: 12px;
+}
+.target dt {
+  color: #657180;
+}
+.target dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.checks {
+  margin: 2px 0;
+  padding-left: 18px;
+  font-size: 12px;
+}
+.receipts ul {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
 .tabs {
   gap: 4px;
 }

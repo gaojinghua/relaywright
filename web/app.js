@@ -1079,6 +1079,7 @@ function verify() {
       : "";
 
   return (
+    (typeof deliveryPanel === "function" ? deliveryPanel() : "") +
     L(
       '<div class="panel"><div class="panel-heading"><h2>验证截图</h2><div class="tools">',
     ) +
@@ -1232,6 +1233,12 @@ function render() {
   $("#crumb").textContent = labels[state.page] || L("研发总览");
   view.innerHTML =
     '<div class="entrance">' + (pages[state.page] || dashboard)() + "</div>";
+  if (
+    state.page === "flow" &&
+    state.tab === "verify" &&
+    typeof loadDelivery === "function"
+  )
+    void loadDelivery();
   if ($("#versions"))
     $("#versions").onchange = (e) => {
       state.n = +e.target.value;
