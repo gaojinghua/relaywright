@@ -19,6 +19,38 @@ const parseBlocks = (r) => {
     return text;
   }
 };
+const linearPriorities = ["none", "urgent", "high", "normal", "low"];
+function inboxRow(issue) {
+  const value = issue.priority?.value ?? issue.priority?.name ?? issue.priority;
+  const number = value == null ? 0 : Number(value);
+  const priority =
+    Number.isInteger(number) && number >= 0 && number <= 4
+      ? number
+      : Math.max(0, linearPriorities.indexOf(String(value).toLowerCase()));
+  const created = Date.parse(issue.createdAt ?? issue.created_at);
+  return {
+    id: issue.identifier || issue.id,
+    title: issue.title,
+    status: issue.state?.name ?? issue.status?.name ?? issue.status ?? "",
+    labels: (issue.labels?.nodes || issue.labels || []).map(
+      (label) => label.name || label,
+    ),
+    priority,
+    createdAt: Number.isFinite(created)
+      ? new Date(created).toISOString()
+      : null,
+  };
+}
+export function sortInbox(issues) {
+  return issues
+    .map(inboxRow)
+    .sort(
+      (a, b) =>
+        (a.priority || 5) - (b.priority || 5) ||
+        (b.createdAt || "").localeCompare(a.createdAt || "") ||
+        a.id.localeCompare(b.id, "en", { numeric: true }),
+    );
+}
 export function linearConnection(
   db,
   origin,
@@ -130,55 +162,78 @@ export function linearConnection(
       }
     },
     inbox: async () => {
-      if (process.env.LINEAR_API_KEY) {
-        const resp = await fetch("https://api.linear.app/graphql", {
-          method: "POST",
-          headers: {
-            Authorization: process.env.LINEAR_API_KEY,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            query:
-              '{viewer{assignedIssues(first:50,filter:{state:{type:{nin:["completed","canceled"]}}}){nodes{identifier title url state{name} labels{nodes{name}}}}}}',
-          }),
-        });
-        const body = await resp.json();
+      const graph = Boolean(process.env.LINEAR_API_KEY);
+      need(
+        graph || db.setting("linear-tokens"),
+        "请先在授权中心连接 Linear",
+        409,
+      );
+      const client = graph ? null : await connect();
+      const issues = new Map(),
+        cursors = new Set();
+      let cursor = null;
+      do {
+        let page, rows;
+        if (graph) {
+          const response = await fetch("https://api.linear.app/graphql", {
+            method: "POST",
+            headers: {
+              Authorization: process.env.LINEAR_API_KEY,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              query:
+                'query Inbox($cursor:String){viewer{assignedIssues(first:100,after:$cursor,filter:{state:{type:{nin:["completed","canceled","duplicate"]}}}){nodes{identifier title priority createdAt state{name type} labels{nodes{name}}} pageInfo{hasNextPage endCursor}}}}',
+              variables: { cursor },
+            }),
+          });
+          const result = await response.json();
+          const data = result.data?.viewer?.assignedIssues;
+          need(
+            response.ok && !result.errors?.length && Array.isArray(data?.nodes),
+            "Linear inbox unavailable",
+            502,
+          );
+          rows = data.nodes;
+          page = data.pageInfo;
+        } else {
+          const data = parseBlocks(
+            await client.callTool({
+              name: "list_issues",
+              arguments: {
+                assignee: "me",
+                limit: 100,
+                ...(cursor ? { cursor } : {}),
+              },
+            }),
+          );
+          rows = Array.isArray(data) ? data : data.issues;
+          page = data.pageInfo ?? data;
+          need(Array.isArray(rows), "Linear inbox unavailable", 502);
+        }
+        for (const issue of rows) {
+          const status = String(
+            issue.statusType ||
+              issue.state?.type ||
+              issue.status?.type ||
+              issue.status?.name ||
+              issue.status ||
+              "",
+          ).toLowerCase();
+          if (!["done", "completed", "cancelled", "canceled", "duplicate"].includes(status))
+            issues.set(issue.identifier || issue.id, issue);
+        }
+        cursor = page?.hasNextPage
+          ? page.endCursor || page.nextCursor || page.cursor
+          : null;
         need(
-          body.data?.viewer?.assignedIssues,
-          "Linear inbox unavailable",
+          !page?.hasNextPage || (cursor && !cursors.has(cursor)),
+          "Linear pagination did not advance",
           502,
         );
-        return body.data.viewer.assignedIssues.nodes.map((i) => ({
-          id: i.identifier,
-          title: i.title,
-          status: i.state.name,
-          labels: i.labels.nodes.map((l) => l.name),
-        }));
-      }
-      need(db.setting("linear-tokens"), "请先在授权中心连接 Linear", 409);
-      const c = await connect(),
-        r = parseBlocks(
-          await c.callTool({
-            name: "list_issues",
-            arguments: { assignee: "me", limit: 50 },
-          }),
-        );
-      const list = Array.isArray(r) ? r : r.issues || [];
-      return list
-        .filter(
-          (x) =>
-            !["done", "canceled", "cancelled", "completed"].includes(
-              String(
-                x.statusType || x.status?.type || x.status?.name || x.status,
-              ).toLowerCase(),
-            ),
-        )
-        .map((x) => ({
-          id: x.identifier || x.id,
-          title: x.title,
-          status: x.status?.name || x.status,
-          labels: (x.labels || []).map((a) => a.name || a),
-        }));
+        if (cursor) cursors.add(cursor);
+      } while (cursor);
+      return sortInbox([...issues.values()]);
     },
     find: async (id) => {
       need(

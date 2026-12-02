@@ -216,6 +216,7 @@ function renderNav() {
       '</span>Relaywright</div><button type="button" class="touch-nav" data-act="menu">收起导航</button><div class="nav-label">工作空间</div><nav>',
     ) +
     nav("overview", L("研发总览"), "LayoutDashboard", p === "overview") +
+    nav("inbox", bi("Linear inbox", "Linear 收件箱"), "Inbox", p === "inbox") +
     nav("flows", L("任务流程"), "Workflow", p === "flows" || p === "flow") +
     nav("sessions", L("原始会话"), "History", p === "sessions") +
     L('</nav><div class="nav-label">配置</div><nav>') +
@@ -254,7 +255,47 @@ function road(f, interactive = false) {
     "</div>"
   );
 }
+function quotaCountdown(reset, now) {
+  const minutes = Math.ceil((Date.parse(reset) - now) / 60000);
+  if (minutes <= 0) return bi("Time passed · awaiting confirmation", "时间已到，待核验");
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  const rest = minutes % 60;
+  const parts = [
+    days && days + bi("d", "天"),
+    hours && hours + bi("h", "小时"),
+    rest && rest + bi("m", "分"),
+  ].filter(Boolean);
+  return bi("In ", "还有 ") + parts.join(" ");
+}
+function quotaReset(reset, now) {
+  if (!Number.isFinite(Date.parse(reset)))
+    return '<span class="reset-unknown">' + bi("Time unavailable", "暂未提供时间") + "</span>";
+  return '<time datetime="' + esc(reset) + '">' + esc(fmt(reset)) +
+    '</time><span class="quota-countdown" data-until="' + esc(reset) + '">' +
+    esc(quotaCountdown(reset, now)) + "</span>";
+}
+function quotaBadge(q, now) {
+  if (q.error || [q.five, q.week].some(w => Date.parse(w?.reset) <= now))
+    return tag(L("待核验"), "warn");
+  if (q.five?.used >= 100) return tag(L("5h 已用尽"), "warn");
+  if (q.week?.used >= 100) return tag(L("周额度已用尽"), "warn");
+  return tag(typeof q.five?.used === "number" ? L("可用") : L("等待读取"));
+}
+function updateQuotaClocks() {
+  const now = Date.now();
+  for (const node of document.querySelectorAll(".quota-countdown")) {
+    const text = quotaCountdown(node.dataset.until, now);
+    if (node.textContent !== text) node.textContent = text;
+  }
+  for (const node of document.querySelectorAll("[data-quota-status]")) {
+    const q = state.global?.quotas.find(q => q.account === node.dataset.quotaStatus) || {};
+    const badge = quotaBadge(q, now);
+    if (node.innerHTML !== badge) node.innerHTML = badge;
+  }
+}
 function quotaCards() {
+  const now = Date.now();
   return (
     '<div class="grid-three">' +
     ["A", "B", "C"]
@@ -262,39 +303,27 @@ function quotaCards() {
         const q = state.global.quotas.find((q) => q.account === account) || {},
           five = q.five?.used,
           w = q.week?.used;
-        const stale = !!q.error;
-        const label = stale
-          ? L("待核验")
-          : typeof five === "number" && five >= 100
-            ? L("5h 已用尽")
-            : typeof w === "number" && w >= 100
-              ? L("周额度已用尽")
-              : typeof five === "number"
-                ? L("可用")
-                : L("等待读取");
         return (
           '<article class="quota-card"><header class="row between"><b>Claude ' +
           account +
-          "</b>" +
-          tag(label, stale || five >= 100 || w >= 100 ? "warn" : "") +
-          '</header><div class="qnum">' +
+          '</b><span data-quota-status="' + account + '">' + quotaBadge(q, now) +
+          '</span></header><div class="quota-main"><div class="qnum">' +
           (typeof five === "number"
             ? esc(Number((100 - five).toFixed(1))) + "%"
             : "—") +
-          L('<small>5h 剩余</small></div><div class="meter ') +
+          L('<small>5h 剩余</small></div>') +
+          '<div class="quota-five-reset"><span class="reset-label">' +
+          bi("5-hour reset", "5 小时额度重置") + "</span>" +
+          quotaReset(q.five?.reset, now) + '</div></div><div class="meter ' +
           (five >= 90 ? "warn" : "") +
           '"><i style="width:' +
           Math.max(0, Math.min(100, 100 - (five ?? 100))) +
-          L('%"></i></div><footer class="dim">5h 重置 ') +
-          fmt(q.five?.reset) +
-          L("<br>本周剩余 ") +
-          (typeof w === "number"
-            ? esc(Number((100 - w).toFixed(1))) + "%"
-            : "—") +
-          " · " +
-          fmt(q.week?.reset) +
-          L(" 重置") +
-          (stale ? L("<br>上次成功 ") + fmt(q.lastGoodAt) : "") +
+          '%"></i></div><footer class="dim"><div class="quota-week"><span>' +
+          (w >= 100 ? L("周额度已用尽") : L("本周剩余") + " " +
+            (typeof w === "number" ? esc(Number((100 - w).toFixed(1))) + "%" : "—")) +
+          '</span><span class="week-reset">' + bi("Weekly reset", "周额度重置") + "</span>" +
+          quotaReset(q.week?.reset, now) + "</div>" +
+          (q.error && q.lastGoodAt ? "<div>" + L("上次成功") + " " + fmt(q.lastGoodAt) + "</div>" : "") +
           "</footer></article>"
         );
       })
@@ -1214,6 +1243,7 @@ function render() {
   renderNav();
   const pages = {
     overview: dashboard,
+    inbox: inboxPage,
     flows,
     models: policies,
     accounts,
@@ -1223,6 +1253,7 @@ function render() {
   };
   const labels = {
     overview: L("研发总览"),
+    inbox: bi("Linear inbox", "Linear 收件箱"),
     flows: L("任务流程"),
     models: L("模型策略"),
     accounts: L("账号额度"),
@@ -1233,6 +1264,7 @@ function render() {
   $("#crumb").textContent = labels[state.page] || L("研发总览");
   view.innerHTML =
     '<div class="entrance">' + (pages[state.page] || dashboard)() + "</div>";
+  if (state.page === "inbox") enterInbox();
   if (
     state.page === "flow" &&
     state.tab === "verify" &&
@@ -1282,6 +1314,7 @@ async function loadPage() {
     state.n = saved.version || 0;
     state.mode = saved.mode || "preview";
   }
+  const fromInbox = state.page === "inbox" && p === "flow";
   state.global = g;
   state.page = p || "overview";
   state.f = f;
@@ -1289,6 +1322,7 @@ async function loadPage() {
   if (state.page === "flow" && !f) state.page = "flows";
   document.body.classList.remove("nav-open");
   render();
+  if (fromInbox) window.scrollTo(0, 0);
   if (runId && tab === "trace")
     document.getElementById("run-" + runId)?.scrollIntoView({ block: "start" });
   if (saved && saved.hash === location.hash) {

@@ -534,6 +534,7 @@ import("/version-diff.mjs").then(
   },
 );
 setInterval(async () => {
+  if (!document.hidden && ["accounts", "overview"].includes(state.page)) updateQuotaClocks();
   if (
     !state.global ||
     document.hidden ||
@@ -559,3 +560,6 @@ setInterval(async () => {
     }
   } catch {}
 }, 6000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) updateQuotaClocks();
+});

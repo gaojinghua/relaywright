@@ -57,32 +57,63 @@ test("Linear PKCE supports denial, retry and a callback after an app restart", a
       return res.end();
     }
     if (rpc.method === "tools/call" && rpc.params.name === "list_issues") {
-      const issues = [
-        {
-          id: "ENG-7",
-          uuid: "fixture-uuid",
-          title: "Current issue",
-          status: "Ready",
-          statusType: "unstarted",
-        },
-        {
-          id: "older-uuid",
-          identifier: "ENG-8",
-          title: "Older response",
-          status: { name: "In Progress" },
-        },
-        {
-          id: "ENG-9",
-          title: "Localized status",
-          status: "已发布",
-          statusType: "completed",
-        },
-      ];
+      const firstPage = !rpc.params.arguments.cursor;
+      const issues = firstPage
+        ? [
+            {
+              id: "ENG-7",
+              uuid: "fixture-uuid",
+              title: "Current issue",
+              priority: { value: 3, name: "Normal" },
+              createdAt: "2026-04-01T12:00:00Z",
+              status: "Ready",
+              statusType: "unstarted",
+            },
+            {
+              id: "older-uuid",
+              identifier: "ENG-8",
+              title: "Older response",
+              status: { name: "In Progress" },
+            },
+            {
+              id: "ENG-9",
+              title: "Localized status",
+              status: "已发布",
+              statusType: "completed",
+            },
+            { id: "ENG-10", title: "Superseded issue", status: "Duplicate" },
+          ]
+        : [
+            {
+              identifier: "ENG-12",
+              id: "uuid-12",
+              title: "Urgent follow up",
+              priority: { value: 1, name: "Urgent" },
+              status: "Todo",
+              createdAt: "2026-03-01T04:15:00Z",
+            },
+            {
+              identifier: "ENG-13",
+              title: "Urgent more recent",
+              priority: 1,
+              status: "Todo",
+              createdAt: "2026-03-02T04:15:00Z",
+            },
+          ];
       return send({
         jsonrpc: "2.0",
         id: rpc.id,
         result: {
-          content: [{ type: "text", text: JSON.stringify({ issues }) }],
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                issues,
+                hasNextPage: firstPage,
+                nextCursor: firstPage ? "next" : null,
+              }),
+            },
+          ],
         },
       });
     }
@@ -130,7 +161,7 @@ test("Linear PKCE supports denial, retry and a callback after an app restart", a
   assert.equal(restarted.progress().status, "connected");
   assert.deepEqual(
     (await restarted.inbox()).map((issue) => issue.id),
-    ["ENG-7", "ENG-8"],
+    ["ENG-13", "ENG-12", "ENG-7", "ENG-8"],
   );
   await assert.rejects(restarted.callback("fixture-code", state));
 });

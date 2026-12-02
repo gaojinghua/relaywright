@@ -15,6 +15,33 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   const output = process.env.WORKBENCH_SCREENSHOTS || s.data;
   mkdirSync(output, { recursive: true });
+  const clockPage = await browser.newPage({locale: "en-GB", timezoneId: "Asia/Shanghai"});
+  await clockPage.clock.install({time: new Date("2026-04-10T04:00:00Z")});
+  await clockPage.route("**/api/state", async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.quotas = [
+      {account: "A", five: {used: 20, reset: "2026-04-10T04:01:00Z"}, week: {used: 50, reset: "2026-04-12T06:15:00Z"}},
+      {account: "B", error: "Usage unavailable", five: {used: 100, reset: "2026-04-10T03:00:00Z"}, week: {used: 100, reset: "2026-04-12T06:15:00Z"}},
+      {account: "C"},
+    ];
+    await route.fulfill({response, json});
+  });
+  await clockPage.goto(s.origin + "/#accounts");
+  const cards = clockPage.locator(".quota-card");
+  await cards.first().getByText("In 1m", {exact: true}).waitFor();
+  assert.match(await cards.first().locator(".quota-five-reset time").innerText(), /12:01/);
+  assert.match(await cards.first().locator(".quota-week").innerText(), /In 2d 2h 15m/);
+  await cards.nth(1).getByText("Weekly limit reached", {exact: true}).waitFor();
+  assert.equal(await cards.nth(2).locator(".reset-unknown").count(), 2);
+  await clockPage.clock.runFor(66000);
+  await cards.first().getByText("Time passed · awaiting confirmation").waitFor();
+  await cards.first().getByText("Unverified", {exact: true}).waitFor();
+  await clockPage.locator("#language").selectOption("zh");
+  await cards.first().getByText("时间已到，待核验").waitFor();
+  await clockPage.setViewportSize({ width: 390, height: 844 });
+  assert(await clockPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await clockPage.close();
   await page.goto(s.origin);
   await page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
   assert.equal(await page.locator("html").getAttribute("lang"), "en");
@@ -182,6 +209,7 @@ try {
         {
           id: "ENG-21",
           title: "Test inbox return",
+          priority: 1, createdAt: "2026-11-30T05:00:00Z",
           status: "Todo",
           labels: [],
         },
@@ -195,11 +223,28 @@ try {
   authStatus = "denied";
   await page.getByText("Authorization was cancelled.").waitFor();
   authStatus = "waiting";
-  await page.getByRole("button", { name: "Connect Linear" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Connect Linear" }).click();
   await page.getByRole("link", { name: "Open Linear authorization" }).waitFor();
   authStatus = "connected";
-  await page.getByRole("button", { name: /Test inbox return/ }).waitFor();
+  const issue = page.getByRole("button", { name: /Test inbox return/ });
+  await issue.waitFor();
+  assert.equal(new URL(page.url()).hash, "#inbox");
+  assert.equal(await page.locator("dialog[open]").count(), 0);
+  await page.getByRole("columnheader", { name: "Created" }).waitFor();
+  await page.getByText("Urgent", { exact: true }).waitFor();
+  assert.equal(
+    await page.locator("time").getAttribute("datetime"),
+    "2026-11-30T05:00:00Z",
+  );
+  await issue.click();
+  await page.getByRole("dialog").waitFor();
   await page.getByRole("button", { name: /Close/ }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth + 1,
+    ),
+  );
   assert.deepEqual(errors, []);
   writeFileSync(
     join(output, "ui-result.json"),

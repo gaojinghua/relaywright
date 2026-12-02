@@ -193,8 +193,7 @@ export const substantive = (r) =>
   !!r &&
   visible(r.summary).length > 0 &&
   Array.isArray(r.checks) &&
-  r.checks.length > 0 &&
-  r.checks.every((c) => visible(c).length >= 3);
+  r.checks.some((c) => visible(c).length >= 3);
 export async function callProvider(provider, action, input, timeout = 60000) {
   need(["status", "sync", "verify"].includes(action), "未知的发布动作");
   let out;
@@ -622,7 +621,20 @@ async function run(db, id, receipt, link, provider) {
   });
 }
 export function recoverDelivery(db) {
-  for (const flow of db.list())
+  for (const flow of db.list()) {
+    // Only reopen a flow whose last closing action was automated verification.
+    // A later manual stage decision is authoritative.
+    if (flow.type !== "review" && flow.stage === stages[flow.type].length - 1) {
+      const lastClosure = flow.events.findLast(e =>
+        (e.actor === "Local user" && e.title.startsWith("进入")) ||
+        (e.actor === "Delivery provider" && e.title === "交付操作完成" && e.detail.startsWith("verify · ")));
+      const verified = flow.delivery?.receipts?.findLast(r => r.action === "verify" && r.state === "succeeded");
+      if (lastClosure?.actor === "Delivery provider" && verified && !substantive(verified.result))
+        db.change(flow.id, f => {
+          f.stage = stages[f.type].length - 2;
+          event(f, "Workbench", "重新打开线上验证", "此前的验证记录缺少具体检查结果");
+        });
+    }
     if (flow.delivery?.receipts?.some((r) => r.state === "running"))
       db.change(flow.id, (f) => {
         for (const r of f.delivery.receipts)
@@ -632,6 +644,7 @@ export function recoverDelivery(db) {
             r.error = "服务已重新启动，重试前会先读取实际发布状态";
           }
       });
+  }
   const locks = db.setting(locksKey, {});
   let changed = false;
   for (const lock of Object.values(locks))

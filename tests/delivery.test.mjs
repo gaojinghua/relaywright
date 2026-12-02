@@ -162,6 +162,23 @@ test("a relaunch settles running receipts and sync locks as interrupted", () => 
   );
 });
 
+test("relaunch reopens an automatic closure with empty proof and respects manual decisions", () => {
+  const db = openStore(mkdtempSync(join(scratch, "store-")));
+  for (const [checks, manual, expected] of [[["OK"], false, 4], [["OK", "Health endpoint passed"], false, 5], [[], true, 5]]) {
+    const f = makeFlow({ title: "Historical verification", type: "bug" });
+    f.stage = 5;
+    f.delivery = { receipts: [{ action: "verify", state: "succeeded", result: { summary: "Verified", checks } }] };
+    f.events.push({ actor: "Delivery provider", title: "交付操作完成", detail: "verify · verified" });
+    if (manual) f.events.push({ actor: "Local user", title: "进入端侧确认" });
+    db.save(f);
+    recoverDelivery(db);
+    const saved = db.get(f.id);
+    assert.equal(saved.stage, expected);
+    recoverDelivery(db);
+    assert.equal(db.get(f.id).rev, saved.rev);
+  }
+});
+
 let s;
 before(async () => {
   s = await harness({
@@ -399,7 +416,7 @@ test("online verification needs a stated outcome and named checks", async () => 
   for (const verifyAs of [
     { summary: "", checks: ["GET /health 200"] },
     { summary: "Passed", checks: ["   "] },
-    { summary: "Passed", checks: ["GET /health 200", "ok"] },
+    { summary: "Passed", checks: ["ok"] },
     { summary: "Passed", checks: [] },
   ]) {
     provider({ ...synced, verifyAs });
@@ -410,7 +427,7 @@ test("online verification needs a stated outcome and named checks", async () => 
   // A blank "verified" status from the provider is not shown as done either.
   provider({ ...synced, phase: "verified", summary: " ", checks: [" "] });
   assert.notEqual(step(await s.api(p + "/delivery"), "verify").state, "done");
-  provider(synced);
+  provider({ ...synced, verifyAs: { summary: "Passed", checks: ["GET /health 200", "ok"] } });
   const r = await start(p, { action: "verify", expected: target });
   assert.equal((await settled(p, r.id)).state, "succeeded");
   assert.equal((await s.api(p)).stage, 5);

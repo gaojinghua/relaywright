@@ -43,32 +43,199 @@ async function previewLinearWriteback() {
     L("确认发送到 ") + state.f.issue,
   );
 }
-async function loadLinearInbox() {
-  const title = bi("My Linear inbox", "我的 Linear 收件箱");
-  drawer(
-    title,
-    '<p id="loading-inbox" role="status">' +
-      bi("Loading issues…", "正在读取工单…") +
-      "</p>",
+const inboxState = {
+  rows: null,
+  busy: false,
+  error: "",
+  updated: 0,
+  focus: "",
+  scroll: 0,
+  restore: false,
+};
+const priorityLabels = [
+  ["No priority", "无优先级"],
+  ["Urgent", "紧急"],
+  ["High", "高"],
+  ["Normal", "普通"],
+  ["Low", "低"],
+];
+function inboxPage() {
+  const actions =
+    (state.global.linear
+      ? btn("refresh-inbox", bi("Refresh", "刷新"), "History")
+      : "") +
+    btn("import-issue", bi("Import issue JSON", "导入工单 JSON"), "FileText");
+  return (
+    title("Linear", bi("My inbox", "我的收件箱"), actions) +
+    '<section id="inbox-list" class="inbox-list" aria-label="' +
+    esc(bi("Assigned open issues", "分配给我的待办工单")) +
+    '">' +
+    inboxContents() +
+    "</section>"
   );
+}
+function inboxContents() {
+  if (!state.global.linear)
+    return (
+      '<div class="inbox-empty"><p>' +
+      esc(
+        bi(
+          "Connect Linear to see your assigned issues.",
+          "连接 Linear 即可查看分配给你的工单。",
+        ),
+      ) +
+      "</p>" +
+      linearConnectButton("inbox") +
+      "</div>"
+    );
+  const { rows, busy, error } = inboxState;
+  const alert = error
+    ? '<p role="alert" class="error">' +
+      esc(error) +
+      " " +
+      btn("refresh-inbox", bi("Retry", "重试"), "History") +
+      "</p>"
+    : "";
+  if (!rows)
+    return (
+      alert ||
+      '<p role="status" class="inbox-empty">' +
+        esc(bi("Loading issues…", "正在读取工单…")) +
+        "</p>"
+    );
+  const updated = busy
+    ? bi("Refreshing…", "正在刷新…")
+    : bi(
+        "Priority first · Newest first within each priority",
+        "紧急优先 · 同级按创建时间从新到旧",
+      );
+  const summary =
+    '<div class="inbox-summary"><strong>' +
+    esc(bi(rows.length + " open issues", rows.length + " 张待办工单")) +
+    '</strong><span role="status">' +
+    esc(updated) +
+    "</span></div>";
+  if (!rows.length)
+    return (
+      alert +
+      summary +
+      empty(bi("No assigned open issues.", "没有分配给我的待办工单。"))
+    );
+  const fmt = new Intl.DateTimeFormat(lang === "zh" ? "zh-CN" : "en-GB", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+  const columns = [
+    bi("Priority", "优先级"),
+    bi("Issue", "工单"),
+    bi("Status", "状态"),
+    bi("Created", "创建时间"),
+  ];
+  return (
+    alert +
+    summary +
+    '<table class="inbox-table"><thead><tr>' +
+    columns.map((v) => '<th scope="col">' + esc(v) + "</th>").join("") +
+    "</tr></thead><tbody>" +
+    rows
+      .map((row) => {
+        const priority =
+          Number.isInteger(row.priority) && priorityLabels[row.priority]
+            ? row.priority
+            : 0;
+        const time = Date.parse(row.createdAt),
+          local = Number.isFinite(time)
+            ? '<time datetime="' +
+              esc(row.createdAt) +
+              '" title="' +
+              esc(new Date(time).toLocaleString()) +
+              '">' +
+              esc(fmt.format(time)) +
+              "</time>"
+            : "—";
+        return (
+          '<tr data-inbox-id="' +
+          esc(row.id) +
+          '" class="rank-' +
+          priority +
+          '"><td class="inbox-priority"><span class="priority-chip"><i></i>' +
+          esc(bi(...priorityLabels[priority])) +
+          '</span></td><th scope="row"><button class="inbox-issue" data-act="choose-issue" data-id="' +
+          esc(row.id) +
+          '"><span class="issue-code">' +
+          esc(row.id) +
+          "</span><span>" +
+          esc(row.title) +
+          '</span></button></th><td class="inbox-status">' +
+          esc(row.status || "—") +
+          '</td><td class="inbox-created"><span class="compact-label">' +
+          esc(columns[3]) +
+          " </span>" +
+          local +
+          "</td></tr>"
+        );
+      })
+      .join("") +
+    "</tbody></table>"
+  );
+}
+function paintInbox() {
+  const el = document.getElementById("inbox-list");
+  if (!el || state.page !== "inbox") return;
+  const focused = el.contains(document.activeElement)
+    ? document.activeElement.dataset.id
+    : null;
+  el.innerHTML = inboxContents();
+  if (focused)
+    el.querySelector(
+      '[data-act="choose-issue"][data-id="' + CSS.escape(focused) + '"]',
+    )?.focus({ preventScroll: true });
+  if (inboxState.restore && inboxState.rows) {
+    inboxState.restore = false;
+    requestAnimationFrame(() => {
+      if (state.page !== "inbox") return;
+      el.querySelector(
+        '[data-act="choose-issue"][data-id="' +
+          CSS.escape(inboxState.focus) +
+          '"]',
+      )?.focus({ preventScroll: true });
+      window.scrollTo(0, inboxState.scroll);
+    });
+  }
+}
+async function loadLinearInbox() {
+  if (inboxState.busy || !state.global.linear) return;
+  inboxState.busy = true;
+  inboxState.error = "";
+  paintInbox();
   try {
-    const rows = await api(
+    inboxState.rows = await api(
       "linear/inbox",
       undefined,
       false,
-      AbortSignal.timeout(35000),
+      AbortSignal.timeout(45000),
     );
-    if (dlg.open && $("#loading-inbox")) openInbox(rows);
-  } catch (err) {
-    if (dlg.open && $("#loading-inbox"))
-      drawer(
-        title,
-        '<p role="alert">' +
-          esc(err.message) +
-          "</p>" +
-          btn("inbox", bi("Retry", "重试"), "Inbox"),
-      );
+    inboxState.updated = Date.now();
+  } catch (error) {
+    inboxState.error = error.message;
+  } finally {
+    inboxState.busy = false;
+    paintInbox();
   }
+}
+function enterInbox() {
+  if (!state.global.linear) {
+    inboxState.rows = null;
+    inboxState.updated = 0;
+    return;
+  }
+  if (!inboxState.rows || Date.now() - inboxState.updated > 60000)
+    void loadLinearInbox();
+  else paintInbox();
 }
 async function authorizeLinear(resume = "") {
   const title = L("Linear 授权");
@@ -84,7 +251,10 @@ async function authorizeLinear(resume = "") {
     dlg.close();
     await loadPage();
     toast(L("Linear 已连接"));
-    if (resume === "inbox") await loadLinearInbox();
+    if (resume === "inbox") {
+      state.global.linear = true;
+      if (state.page === "inbox") await loadLinearInbox(); else location.hash = "#inbox";
+    }
     else if (resume === "writeback" && state.f) await previewLinearWriteback();
   };
   const failure = (msg) => {
@@ -212,54 +382,36 @@ function importIssueForm() {
     bi("Import issue", "导入工单"),
   );
 }
-function openInbox(rows) {
-  drawer(
-    bi("My Linear inbox", "我的 Linear 收件箱"),
-    '<div class="stack">' +
-      (rows.length
-        ? rows
-            .map(
-              (i, k) =>
-                '<button class="inbox-entry" type="button" data-issue="' +
-                k +
-                '"><b>' +
-                esc(i.id) +
-                "</b> " +
-                esc(i.title) +
-                "<br>" +
-                small(i.status) +
-                "</button>",
-            )
-            .join("")
-        : empty(bi("No assigned open issues.", "没有分配给我的待办工单。"))) +
-      "</div>" +
-      btn("import-issue", bi("Import issue JSON", "导入工单 JSON"), "Inbox"),
+function chooseInboxIssue(id) {
+  const issue = inboxState.rows?.find((i) => i.id === id);
+  if (!issue) return;
+  inboxState.focus = id;
+  inboxState.scroll = window.scrollY;
+  inboxState.restore = true;
+  const existing = state.global.flows.find((f) => f.issue === id);
+  if (existing) {
+    location.hash = flowLink(existing);
+    return;
+  }
+  const names = (issue.labels || []).join(" ");
+  const suggested = /bug|缺陷|修复/i.test(names)
+    ? "bug"
+    : /refactor|重构/i.test(names)
+      ? "refactor"
+      : "feature";
+  form(
+    issue.id + " · " + issue.title,
+    field(L("流程类型"), sel("type", types, suggested)) +
+      field(L("项目工作目录"), inp("workspace", state.global.project)),
+    async (d) => {
+      const f = await api("flows", {
+        linear: issue.id,
+        ...Object.fromEntries(d),
+      });
+      location.hash = flowLink(f);
+    },
+    L("创建流程"),
   );
-  $("#dc").onclick = (e) => {
-    const hit = e.target.closest("[data-issue]");
-    if (!hit) return;
-    $("#dc").onclick = null;
-    const issue = rows[+hit.dataset.issue];
-    const names = (issue.labels || []).join(" ");
-    const suggested = /bug|缺陷|修复/i.test(names)
-      ? "bug"
-      : /refactor|重构/i.test(names)
-        ? "refactor"
-        : "feature";
-    form(
-      issue.id + " · " + issue.title,
-      field(L("流程类型"), sel("type", types, suggested)) +
-        field(L("项目工作目录"), inp("workspace", state.global.project)),
-      async (d) => {
-        const f = await api("flows", {
-          linear: issue.id,
-          ...Object.fromEntries(d),
-        });
-        location.hash = flowLink(f);
-      },
-      L("创建流程"),
-    );
-  };
 }
 async function authDialog(kind, host) {
   let info = await api("connections/login", { kind, host });
@@ -293,7 +445,11 @@ async function authDialog(kind, host) {
 }
 document.addEventListener("click", async (e) => {
   const hit = e.target.closest("[data-act]");
-  if (!hit) return;
+  if (!hit) {
+    const row = e.target.closest("tr[data-inbox-id]");
+    if (row && !window.getSelection()?.toString()) chooseInboxIssue(row.dataset.inboxId);
+    return;
+  }
   try {
     switch (hit.dataset.act) {
       case "actions":
@@ -409,19 +565,13 @@ document.addEventListener("click", async (e) => {
         importIssueForm();
         break;
       case "inbox":
-        if (state.global.linear) await loadLinearInbox();
-        else
-          drawer(
-            bi("My Linear inbox", "我的 Linear 收件箱"),
-            '<div class="stack">' +
-              linearConnectButton("inbox") +
-              btn(
-                "import-issue",
-                bi("Import issue JSON", "导入工单 JSON"),
-                "Inbox",
-              ) +
-              "</div>",
-          );
+        location.hash="#inbox";
+        break;
+      case "refresh-inbox":
+        await loadLinearInbox();
+        break;
+      case "choose-issue":
+        chooseInboxIssue(hit.dataset.id);
         break;
       case "providers": {
         const s = await api("connections/status");

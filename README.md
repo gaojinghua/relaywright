@@ -17,7 +17,7 @@ Relaywright follows the system language on first launch. Use the selector in the
 ## Your first workflow
 
 1. Open **Connections → Local configuration**. Choose your workspace root and a default project. Point Claude A, B and C at your own Claude Code profiles.
-2. Connect Linear through the browser, then open **Workflows → Linear inbox** to choose an assigned issue. **Add task** also accepts an issue identifier or a local title. A connected Linear client can also export an issue as JSON; select **Linear inbox → Import issue JSON** to keep its original ID and URL.
+2. Connect Linear through the browser and open **Linear inbox** in the sidebar. Assigned open issues appear in priority order with Urgent first. Within each priority, the newest issues appear first. Creation times use your local time zone. Click an issue to open its workflow or start one. **Add task** also accepts an issue ID or a local title. **Import issue JSON** preserves the original ID and URL of an exported issue.
 3. For a feature or refactor, draft an Artifact, annotate a passage and approve a version. HTML Artifacts run inside an isolated preview. A pinned handoff preserves the version, unresolved discussions, relevant prior results, destination and next instruction.
 4. Dispatch to a profile now or queue it for its next available quota window. The quota display includes both the five-hour and weekly limits, reset times and observation status. An unknown or exhausted window keeps queued work pending.
 5. Open **Session ledger** to compare the submitted task text against the native receipt and reopen the original conversation. Follow-up discussions reuse their session. When the same version is already present, the next prompt can refer to its digest.
